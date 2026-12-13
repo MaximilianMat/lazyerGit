@@ -64,6 +64,93 @@ index 74278b1..cc642ef 100644
  	if err := self.commit.CreateFixupCommit(commit.Hash()); err != nil {
  		return err
  	}
+diff --git a/pkg/commands/git_commands/sync.go b/pkg/commands/git_commands/sync.go
+index 603e5b8..c00dbc9 100644
+--- a/pkg/commands/git_commands/sync.go
++++ b/pkg/commands/git_commands/sync.go
+@@ -2,10 +2,12 @@ package git_commands
+ 
+ import (
+ 	"fmt"
++	"strings"
+ 
+ 	"github.com/go-errors/errors"
+ 	"github.com/jesseduffield/lazygit/pkg/commands/oscommands"
+ 	"github.com/jesseduffield/lazygit/pkg/gocui"
++	"github.com/jesseduffield/lazygit/pkg/lazyer"
+ 	"github.com/samber/lo"
+ )
+ 
+@@ -100,11 +102,28 @@ type PullOptions struct {
+ }
+ 
+ func (self *SyncCommands) Pull(task gocui.Task, opts PullOptions) error {
++	// What follows "git pull" on the command line.
++	pullArgs := []string{"--no-edit"}
++	if opts.FastForwardOnly {
++		pullArgs = append(pullArgs, "--ff-only")
++	}
++	var remoteArgs []string
++	if opts.RemoteName != "" {
++		remoteArgs = append(remoteArgs, opts.RemoteName)
++	}
++	if opts.BranchName != "" {
++		remoteArgs = append(remoteArgs, "refs/heads/"+opts.BranchName)
++	}
++	pullArgs = append(pullArgs, remoteArgs...)
++
++	if opts.WorktreeGitDir == "" && opts.WorktreePath == "" {
++		if done, err := self.pullFastForward(task, pullArgs, remoteArgs); done {
++			return err
++		}
++	}
++
+ 	cmdArgs := NewGitCmd("pull").
+-		Arg("--no-edit").
+-		ArgIf(opts.FastForwardOnly, "--ff-only").
+-		ArgIf(opts.RemoteName != "", opts.RemoteName).
+-		ArgIf(opts.BranchName != "", "refs/heads/"+opts.BranchName).
++		Arg(pullArgs...).
+ 		GitDirIf(opts.WorktreeGitDir != "", opts.WorktreeGitDir).
+ 		WorktreePathIf(opts.WorktreePath != "", opts.WorktreePath).
+ 		ToArgv()
+@@ -114,6 +133,36 @@ func (self *SyncCommands) Pull(task gocui.Task, opts PullOptions) error {
+ 	return self.cmd.New(cmdArgs).AddEnvVars("GIT_SEQUENCE_EDITOR=:").PromptOnCredentialRequest(task).Run()
+ }
+ 
++// pullFastForward is a pull whose local half is done by the lazyer daemon:
++// git fetches, exactly as "git pull" would, and the daemon moves the branch
++// forward without starting "git merge". The daemon agrees to this beforehand
++// only when a fast-forward is what the pull amounts to; if it declines, before
++// or after the fetch, done is false and the pull has to be run with git.
++func (self *SyncCommands) pullFastForward(task gocui.Task, pullArgs []string, remoteArgs []string) (done bool, err error) {
++	if !lazyer.Enabled() {
++		return false, nil
++	}
++	dir := self.repoPaths.WorktreePath()
++	handled, code, out := lazyer.Exec(dir, append([]string{"lazyer-pull-check"}, pullArgs...))
++	if !handled || code != 0 {
++		return false, nil
++	}
++	head := strings.TrimSpace(string(out))
++
++	fetchArgs := NewGitCmd("fetch").Arg("--update-head-ok").Arg(remoteArgs...).ToArgv()
++	if err := self.cmd.New(fetchArgs).PromptOnCredentialRequest(task).Run(); err != nil {
++		// The pull would have failed here as well, with the same message.
++		return true, err
++	}
++
++	handled, code, out = lazyer.Exec(dir, append([]string{"lazyer-pull-finish", head}, pullArgs...))
++	if !handled || code != 0 {
++		return false, nil
++	}
++	self.os.LogCommand(strings.TrimSpace(string(out)), false)
++	return true, nil
++}
++
+ // Fetches the given branches of the given remote, updating their
+ // remote-tracking branches. Local branches are left alone, including the ones
+ // that track them.
 diff --git a/pkg/commands/git_config/get_key.go b/pkg/commands/git_config/get_key.go
 index 7369fa0..55afb19 100644
 --- a/pkg/commands/git_config/get_key.go

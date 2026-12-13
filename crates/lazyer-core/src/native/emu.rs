@@ -175,6 +175,9 @@ impl Native {
                 r.apply_cached(&std::fs::read(file)?, reverse)?;
                 ok("")
             }
+            // The two halves around a pull's fetch; see `pull.rs`.
+            "lazyer-pull-check" => ok(self.pull_check(r, shared, rest)?),
+            "lazyer-pull-finish" if !rest.is_empty() => ok(self.pull_finish(r, shared, rest[0], &rest[1..])?),
             "lazyer-move-patch" if rest.len() >= 2 => {
                 let who = current_ident(shared)?;
                 let paths: Vec<String> = rest[1..].iter().map(|s| s.to_string()).collect();
@@ -681,7 +684,7 @@ impl Native {
 
 /// The identity git would commit with, at the current time. Identities from
 /// the environment (`GIT_AUTHOR_NAME`, ...) are the caller's business.
-fn current_ident(shared: &Shared) -> Result<Ident> {
+pub(super) fn current_ident(shared: &Shared) -> Result<Ident> {
     let Some((name, email)) = shared.settings.user.clone() else { return unsupported("user.name or user.email not configured") };
     for var in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE"] {
         if std::env::var_os(var).is_some() {

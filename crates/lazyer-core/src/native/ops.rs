@@ -378,6 +378,39 @@ impl Repo<'_> {
         refs::log_head(&self.l, Some(old), target, &who, &format!("checkout: moving from {old_name} to {branch}"))
     }
 
+    /// Move the checked-out branch from `old` forward to its descendant
+    /// `target`, as `git merge --ff-only` does: only the paths that differ
+    /// between the two commits are looked at. `action` is what the reflog
+    /// names as the cause (`pull --no-edit`). Returns how many files changed.
+    pub fn fast_forward(&self, head: &Head, old: &Oid, target: &Oid, who: &Ident, action: &str) -> Result<usize> {
+        if let Some(why) = &self.settings.content_needs_git {
+            return unsupported(why.clone());
+        }
+        let mut t = super::Trace::start();
+        let lock = IndexLock::acquire(&self.l)?;
+        let (mut index, index_mtime) = self.load_index()?;
+        t.step("load_index");
+        if attributes_need_git(self.odb, &index)? {
+            return unsupported(".gitattributes rules that change file content");
+        }
+        let plan = plan_switch(&self.l, self.odb, &index, index_mtime, &self.tree_of(old)?, &self.tree_of(target)?)?;
+        t.step(&format!("plan ({}w {}d)", plan.writes.len(), plan.deletes.len()));
+        refs::set_orig_head(&self.l, old)?;
+        if !plan.is_empty() {
+            apply_switch(&self.l, self.odb, &mut index, &plan)?;
+            t.step("apply_switch");
+            if index.entries.iter().all(|e| e.xflags == 0) {
+                write_index_tree(self.odb, &mut index)?;
+            }
+            self.store_index(&index, lock)?;
+            t.step("store_index");
+        } else {
+            drop(lock);
+        }
+        self.move_head(head, target, who, &format!("{action}: Fast-forward"))?;
+        Ok(plan.writes.len() + plan.deletes.len())
+    }
+
     pub fn switch_branch(&self, branch: &str) -> Result<()> {
         let head = refs::read_head(&self.l)?;
         let Some(old) = head.oid() else { return unsupported("unborn branch") };

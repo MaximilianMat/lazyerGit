@@ -8,6 +8,7 @@ pub mod index;
 pub mod odb;
 pub mod ops;
 pub mod patch;
+pub mod pull;
 pub mod refs;
 pub mod similarity;
 pub mod stage;

@@ -269,6 +269,65 @@ def drive_amend_older(depth):
     return drive
 
 
+def origin_of(wt):
+    """The fixture's remote: a bare repository next to it holding the
+    remote-tracking branches and the tags, created on first use (the fixture's
+    configuration already names the place). What `origin/main` was is kept in
+    `origin-main.txt`, to put it back after the run."""
+    root = os.path.dirname(wt)
+    origin = os.path.join(root, "origin.git")
+    if not os.path.isdir(origin):
+        with open(os.path.join(root, "origin-main.txt"), "w") as f:
+            f.write(git(wt, "rev-parse", "refs/remotes/origin/main"))
+        git(root, "init", "-q", "--bare", origin)
+        git(wt, "push", "-q", "origin", "refs/remotes/origin/*:refs/heads/*", "refs/tags/*:refs/tags/*")
+    return origin
+
+
+def restore_origin_main(wt):
+    try:
+        with open(os.path.join(os.path.dirname(wt), "origin-main.txt")) as f:
+            git(wt, "update-ref", "refs/remotes/origin/main", f.read().strip())
+    except OSError:
+        pass
+
+
+def setup_pull(behind):
+    """The remote's main is where the local one was; the local one and its
+    remote-tracking branch are `behind` commits back."""
+    def setup(wt):
+        git(origin_of(wt), "update-ref", "refs/heads/main", git(wt, "rev-parse", "main"))
+        git(wt, "reset", "-q", "--hard", f"HEAD~{behind}")
+        git(wt, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return setup
+
+
+def setup_push(ahead):
+    """The remote's main and the remote-tracking branch are `ahead` commits
+    behind the local main."""
+    def setup(wt):
+        old = git(wt, "rev-parse", f"main~{ahead}")
+        git(origin_of(wt), "update-ref", "refs/heads/main", old)
+        git(wt, "update-ref", "refs/remotes/origin/main", old)
+    return setup
+
+
+def drive_pull(lg, args):
+    return lg.measure("p")
+
+
+def drive_push(lg, args):
+    return lg.measure("P")
+
+
+# Start states made here rather than by a fixture scenario: they need a remote.
+SETUPS = {
+    "pull_ff_d1": setup_pull(1),
+    "pull_ff_d20": setup_pull(20),
+    "pull_ff_d200": setup_pull(200),
+    "push_d2": setup_push(2),
+}
+
 SCENARIOS = [
     # name, fixture scenario to prepare, driver
     ("startup_main", "status_clean", drive_startup),
@@ -283,6 +342,12 @@ SCENARIOS = [
     ("amend_head", "amend_head", drive_amend_head),
     ("amend_older_d3", "amend_older_d3", drive_amend_older(3)),
     ("amend_older_d20", "amend_older_d20", drive_amend_older(20)),
+    # Against a remote on the same disk: the network's share is missing, what
+    # git and lazygit do locally is all there.
+    ("pull_ff_d1", "status_clean", drive_pull),
+    ("pull_ff_d20", "status_clean", drive_pull),
+    ("pull_ff_d200", "status_clean", drive_pull),
+    ("push_d2", "status_clean", drive_push),
 ]
 
 
@@ -321,6 +386,7 @@ def main():
     print("ms = confirming key until lazygit is idle; for startup: launch until idle\n")
     print(f"| {'scenario':<24} | {'ms':>8} | {'git procs':>9} | {'git ms sum':>10} | {'took effect':>10} |")
     print(f"|{'-'*26}|{'-'*10}|{'-'*11}|{'-'*12}|{'-'*12}|")
+    used_remote = None
     for name, prep, drive in SCENARIOS:
         if a.filter and a.filter not in name:
             continue
@@ -329,9 +395,14 @@ def main():
         for _ in range(a.iters):
             bench("restore", "--profile", a.profile)
             wt, *args = bench("prepare", prep, "--profile", a.profile)
+            if name in SETUPS:
+                SETUPS[name](wt)
+                used_remote = wt
             time.sleep(1.1)
             git(wt, "update-index", "-q", "--refresh", "--force-write-index")
-            before = git(wt, "rev-parse", "HEAD") + git(wt, "symbolic-ref", "-q", "HEAD") + git(wt, "status", "--porcelain")
+            state = lambda: "".join([git(wt, "rev-parse", "HEAD"), git(wt, "symbolic-ref", "-q", "HEAD"), git(wt, "status", "--porcelain"),
+                                     git(wt, "for-each-ref", "refs/remotes/origin/main")])
+            before = state()
             lg = Lazygit(wt, real_git_dir)
             try:
                 idle = lg.settle(after_bytes=0)
@@ -339,7 +410,7 @@ def main():
                     rows.append(((idle - lg.launched) * 1000, lg.git_count, lg.git_ms))
                 else:
                     rows.append(drive(lg, args))
-                    after = git(wt, "rev-parse", "HEAD") + git(wt, "symbolic-ref", "-q", "HEAD") + git(wt, "status", "--porcelain")
+                    after = state()
                     effect = "yes" if after != before else "NO"
                 if a.summary_dir:
                     os.makedirs(a.summary_dir, exist_ok=True)
@@ -353,6 +424,8 @@ def main():
         ms, procs, gitms = rows[len(rows) // 2]
         print(f"| {name:<24} | {ms:>8.0f} | {procs:>9} | {gitms:>10.0f} | {effect:>10} |", flush=True)
     bench("restore", "--profile", a.profile)
+    if used_remote:
+        restore_origin_main(used_remote)
 
 
 if __name__ == "__main__":
