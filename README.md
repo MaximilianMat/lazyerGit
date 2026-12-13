@@ -91,9 +91,11 @@ remote on the same disk (lazygit, key press until idle, Linux):
   about 75 ms are the client's (reading refs, `pack-objects`); the rest is
   the remote listing its refs and receiving the pack. The gain over stock
   lazygit is the refresh afterwards, which the daemon already answered.
-- Not done: fetching only the pulled branch. With 9000 remote branches it
-  takes 80 ms instead of 190 ms here, but the other remote-tracking branches
-  would no longer be updated by a pull.
+- Optional, off by default: `LAZYER_PULL_NARROW=1` makes a pull fetch only
+  the branch it merges instead of everything the remote has (here, with 9000
+  remote branches: 410 ms instead of 520 ms for a pull). The price: the other
+  remote-tracking branches are not updated by the pull, only by the next
+  fetch. The checked-out branch ends up the same either way.
 
 `tests/pull.rs` runs `git pull` on one fixture and the split on its twin and
 compares the end states, ORIG_HEAD and the reflog.

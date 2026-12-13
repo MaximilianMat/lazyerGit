@@ -193,7 +193,7 @@ fn traces(wt: &Path) -> String {
     format!("ORIG_HEAD {}\nHEAD reflog: {head_log}\nmain reflog: {branch_log}", orig.trim())
 }
 
-fn check(name: &str, setup: Setup, pull_args: &[String], expect: Expect) -> Option<String> {
+fn check(name: &str, setup: Setup, pull_args: &[String], expect: Expect, narrow: bool) -> Option<String> {
     let profile = Profile::small();
     let (fa, fb) = (Fixture::temp(&profile).unwrap(), Fixture::temp(&profile).unwrap());
     for fx in [&fa, &fb] {
@@ -208,7 +208,12 @@ fn check(name: &str, setup: Setup, pull_args: &[String], expect: Expect) -> Opti
     let remote_args: Vec<&str> = pull_args.iter().map(String::as_str).filter(|a| !a.starts_with("--")).collect();
     let (took, candidate_ok) = match native.emulate(&fb.repo, &with(&["lazyer-pull-check"])) {
         Some(answer) if answer.code == 0 => {
-            let head = String::from_utf8(answer.stdout).unwrap().trim().to_string();
+            let reply = String::from_utf8(answer.stdout).unwrap();
+            let mut lines = reply.lines();
+            let head = lines.next().unwrap().to_string();
+            // With `narrow`, fetch only the branch the check names.
+            let named: Vec<&str> = lines.collect();
+            let remote_args = if narrow && named.len() == 2 { named } else { remote_args };
             let fetched = git(&fb.repo).args(["fetch", "--update-head-ok"]).args(&remote_args).stdin(std::process::Stdio::null()).output().unwrap();
             assert!(fetched.status.success(), "{name}: the fetch failed: {}", String::from_utf8_lossy(&fetched.stderr));
             match native.emulate(&fb.repo, &with(&["lazyer-pull-finish", &head])) {
@@ -235,7 +240,8 @@ fn check(name: &str, setup: Setup, pull_args: &[String], expect: Expect) -> Opti
     if let Err(e) = fsck(&fb.repo) {
         problems.push(format!("git fsck: {e:#}"));
     }
-    (!problems.is_empty()).then(|| format!("{name}: git pull {}\n  {}", pull_args.join(" "), problems.join("\n  ")))
+    (!problems.is_empty())
+        .then(|| format!("{name}{}: git pull {}\n  {}", if narrow { " (narrow fetch)" } else { "" }, pull_args.join(" "), problems.join("\n  ")))
 }
 
 #[test]
@@ -244,9 +250,14 @@ fn a_split_pull_leaves_the_state_git_pull_leaves() {
     let all = cases();
     for chunk in all.chunks(8) {
         std::thread::scope(|sc| {
-            let handles: Vec<_> = chunk.iter().map(|(name, setup, args, expect)| sc.spawn(move || check(name, *setup, args, *expect))).collect();
-            for h in handles {
-                failures.extend(h.join().unwrap());
+            // Every case twice: fetching what `git pull` fetches, and
+            // fetching only the branch that is pulled. Nothing else moves on
+            // the remote in these cases, so both have to end like git's pull.
+            for narrow in [false, true] {
+                let handles: Vec<_> = chunk.iter().map(|(name, setup, args, expect)| sc.spawn(move || check(name, *setup, args, *expect, narrow))).collect();
+                for h in handles {
+                    failures.extend(h.join().unwrap());
+                }
             }
         });
     }
@@ -272,4 +283,31 @@ fn other_pull_forms_are_left_to_git() {
     ] {
         assert!(native.emulate(&fx.repo, &args).is_none(), "{args:?} was answered");
     }
+}
+
+/// What the narrow fetch gives up, and nothing more: a remote branch that
+/// moved, other than the pulled one, keeps its old remote-tracking branch.
+#[test]
+fn a_narrow_fetch_leaves_other_remote_branches_for_later() {
+    let profile = Profile::small();
+    let fx = Fixture::temp(&profile).unwrap();
+    add_origin(&fx);
+    advance_origin(&fx, 2, 2, false);
+    // Another branch moves on the remote as well.
+    let other = run(&fx.repo, &["for-each-ref", "--count=1", "--format=%(refname:lstrip=3)", "refs/remotes/origin/feature"]).unwrap();
+    let before = run(&fx.repo, &["rev-parse", &format!("refs/remotes/origin/{other}")]).unwrap();
+    run(&fx.root.join("origin.git"), &["update-ref", &format!("refs/heads/{other}"), "refs/heads/main"]).unwrap();
+
+    let native = Native::isolated();
+    let reply = String::from_utf8(native.emulate(&fx.repo, &s(&["lazyer-pull-check", "--no-edit"])).unwrap().stdout).unwrap();
+    let lines: Vec<&str> = reply.lines().collect();
+    assert_eq!(&lines[1..], ["origin", "refs/heads/main"], "the check names what the pull merges");
+    run(&fx.repo, &["fetch", "--update-head-ok", lines[1], lines[2]]).unwrap();
+    assert!(native.emulate(&fx.repo, &s(&["lazyer-pull-finish", lines[0], "--no-edit"])).is_some_and(|e| e.code == 0));
+
+    let remote_main = run(&fx.root.join("origin.git"), &["rev-parse", "refs/heads/main"]).unwrap();
+    assert_eq!(run(&fx.repo, &["rev-parse", "HEAD"]).unwrap(), remote_main, "the branch is where the remote's is");
+    assert_eq!(run(&fx.repo, &["rev-parse", "refs/remotes/origin/main"]).unwrap(), remote_main);
+    assert_eq!(run(&fx.repo, &["rev-parse", &format!("refs/remotes/origin/{other}")]).unwrap(), before, "the other branch was not fetched");
+    assert_eq!(run(&fx.repo, &["status", "--porcelain", "--untracked-files=no"]).unwrap(), "");
 }
