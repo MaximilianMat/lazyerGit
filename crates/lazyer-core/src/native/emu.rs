@@ -79,7 +79,17 @@ impl Native {
                 Head::Detached(_) => ok(""),
             },
             "worktree" if rest == ["list", "--porcelain"] => emu_worktree_list(r),
-            "stash" => emu_stash_list(r, rest),
+            "stash" => match rest {
+                ["push", "-m", message] => {
+                    self.stash_push_in(r, shared, message, &current_ident(shared)?)?;
+                    ok("")
+                }
+                ["apply", entry] => r.stash_apply(super::stash::entry_number(entry)?, false).and_then(|_| ok("")),
+                ["pop", entry] => r.stash_apply(super::stash::entry_number(entry)?, true).and_then(|_| ok("")),
+                ["drop", entry] => r.stash_drop(super::stash::entry_number(entry)?).and_then(|_| ok("")),
+                ["drop"] => r.stash_drop(0).and_then(|_| ok("")),
+                _ => emu_stash_list(r, rest),
+            },
             "for-each-ref" => self.emu_for_each_ref(r, shared, rest),
             "log" => self.emu_log(r, shared, rest),
             "config" => emu_config(r, shared, rest),

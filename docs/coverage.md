@@ -17,68 +17,83 @@ How to read the times:
 
 | action | stock ms | fork ms | left to git |
 |---|---|---|---|
-| select next file (diff) | 19 | 19 | diff ×1 12ms |
-| select next commit (show) | 48 | 46 | show ×1 32ms |
-| open a commit's files | 28 | 21 | diff ×1 5ms |
-| select next branch (log) | 238 | 439 | log ×1 (streams into the view) |
-| open a branch's commits | 250 | 115 | show ×1 29ms |
-| select next stash (show) | 19 | 20 | stash ×1 10ms |
-| select next tag | 720 | 731 | cat-file ×1 2ms, log ×1 (streams into the view) |
-| discard a file's changes | 252 | 282 | diff ×2 26ms |
-| stash all changes | 725 | 545 | stash ×1 445ms, diff ×2 14ms |
-| apply a stash | 365 | 365 | stash ×2 380ms, diff ×1 1ms |
-| pop a stash | 370 | 365 | stash ×2 395ms, diff ×1 2ms |
-| new branch | 1093 | 218 | log ×3 (streams into the view) |
-| delete a branch | 718 | 183 | log ×2 19ms, branch ×1 11ms |
-| rename a branch | 281 | 205 | log ×3 (streams into the view), branch ×1 7ms |
-| merge a branch | 728 | 736 | merge ×1 182ms, log ×3 (streams into the view) |
-| rebase onto a branch | 907 | 727 | rebase ×1 425ms, log ×4 (streams into the view) |
-| fetch | 640 | 366 | fetch ×1 207ms, log ×1 17ms |
-| check out a commit | 556 | 442 | log ×3 (streams into the view), checkout ×1 116ms, branch ×1 4ms, symbolic-ref ×1 1ms |
-| reword HEAD | 728 | 365 | commit ×1 181ms, show ×2 70ms, log ×2 (streams into the view) |
-| reword commit 3 below | 1267 | 1101 | rebase ×2 630ms, commit ×1 144ms, show ×2 67ms, log ×1 18ms |
-| drop commit 3 below | 911 | 727 | rebase ×1 503ms, show ×2 91ms, log ×1 17ms |
-| fixup commit into the one below | 1088 | 740 | rebase ×1 557ms, show ×2 55ms, log ×1 28ms |
-| squash commit into the one below | 1087 | 907 | rebase ×1 671ms, show ×2 83ms, log ×2 (streams into the view) |
-| move commit down | 909 | 727 | rebase ×1 489ms, log ×1 27ms, show ×1 20ms |
-| revert a commit | 546 | 365 | revert ×1 108ms, show ×2 85ms, log ×1 29ms |
-| cherry-pick a commit | 555 | 364 | cherry-pick ×1 128ms, show ×2 63ms, log ×1 35ms |
-| reset to a commit (mixed) | 545 | 195 | show ×2 60ms, log ×2 (streams into the view) |
-| create a tag | 374 | 188 | show ×2 72ms, log ×1 18ms, show-ref ×1 2ms |
-| undo a commit | 368 | 366 | diff ×2 69ms, log ×2 (streams into the view) |
+| select next file (diff) | 19 | 19 | diff ×1 11ms |
+| select next commit (show) | 47 | 45 | show ×1 33ms |
+| open a commit's files | 24 | 21 | diff ×1 6ms |
+| select next branch (log) | 227 | 408 | log ×1 (streams into the view) |
+| open a branch's commits | 253 | 115 | show ×1 26ms |
+| select next stash (show) | 20 | 19 | stash ×1 9ms |
+| select next tag | 746 | 740 | cat-file ×1 2ms, log ×1 (streams into the view) |
+| discard a file's changes | 230 | 240 | diff ×2 32ms |
+| stash all changes | 727 | 365 | diff ×2 28ms |
+| apply a stash | 546 | 272 | stash ×1 4ms, diff ×1 2ms |
+| pop a stash | 549 | 253 | stash ×1 9ms, diff ×1 1ms |
+| new branch | 1107 | 219 | log ×3 (streams into the view) |
+| delete a branch | 716 | 183 | log ×2 (streams into the view), branch ×1 8ms |
+| rename a branch | 284 | 222 | log ×3 (streams into the view), branch ×1 7ms |
+| merge a branch | 736 | 740 | log ×3 (streams into the view) |
+| rebase onto a branch | 904 | 738 | log ×3 (streams into the view) |
+| fetch | 641 | 368 | fetch ×1 208ms, log ×1 21ms |
+| check out a commit | 549 | 342 | log ×3 (streams into the view), branch ×1 7ms, symbolic-ref ×1 1ms |
+| reword HEAD | 726 | 203 | show ×2 80ms, log ×1 20ms |
+| reword commit 3 below | 1268 | 203 | show ×2 65ms, log ×1 21ms |
+| drop commit 3 below | 914 | 365 | show ×2 60ms, log ×2 (streams into the view) |
+| fixup commit into the one below | 1086 | 206 | show ×2 87ms, log ×2 (streams into the view) |
+| squash commit into the one below | 1557 | 365 | show ×2 98ms, log ×1 17ms |
+| move commit down | 919 | 212 | show ×1 19ms, log ×1 18ms |
+| revert a commit | 560 | 366 | show ×2 55ms, log ×1 27ms |
+| cherry-pick a commit | 559 | 223 | show ×2 61ms, log ×2 (streams into the view) |
+| reset to a commit (mixed) | 547 | 183 | show ×2 54ms, log ×2 (streams into the view) |
+| create a tag | 372 | 187 | show ×2 77ms, log ×1 38ms, show-ref ×1 2ms |
+| undo a commit | 367 | 361 | diff ×2 28ms, log ×1 24ms |
 
-The actions the daemon already performs (commit, amend, stage, switch, pull,
-move a patch out of a commit) are in `scripts/lazygit_e2e.py`.
+The actions measured since the first versions of the engine (commit, amend,
+stage, switch, pull, move a patch out of a commit) are in
+`scripts/lazygit_e2e.py`.
 
-## What is left, largest first
+## What changed since the first run of this table
 
-1. **Rewriting older commits: reword, drop, fixup, squash, move.** Each is an
-   interactive rebase costing 430 to 670 ms of git here, and it grows with the
-   distance from HEAD because git checks out every commit on the way. The
-   engine already rewrites history on trees alone for "amend older" and "move
-   patch out" (`replay` in `ops.rs`); these five are the same operation with a
-   different first step. This is the largest gap and the closest to existing
-   code.
-2. **Stash: push, apply, pop.** 380 to 445 ms of git per action. Nothing of it
-   is in the engine yet: a stash is two or three commits plus a reset of the
-   worktree, and applying one is a three-way merge of trees into worktree and
-   index.
-3. **Rebase onto a branch and merge a branch.** 425 ms and 182 ms. When
-   nothing conflicts, the rebase is again a replay of commits onto another
-   base, and the merge is either a fast-forward (the code the pull uses) or a
-   tree merge plus one commit. Conflicts have to stay git's.
-4. **Reword HEAD.** 181 ms for `git commit --amend` with a new message. The
-   engine's amend keeps the message; taking a new one is a small addition.
-5. **Check out a commit** (detached HEAD), 116 ms. The branch switch does
-   everything needed except writing a commit id into HEAD.
-6. **Revert and cherry-pick.** 108 and 128 ms: one tree merge and one commit
-   each, when they apply cleanly.
-7. **What the main view shows for the selection**: `git diff`, `git show`,
+The first run listed, largest first: rewriting older commits, the stash,
+rebase onto and merge of a branch, reword HEAD, checking out a commit, revert
+and cherry-pick. The engine does all of them now, whenever the result does
+not need git's content merge or rename detection:
+
+| action | fork before | fork now | git process that is gone |
+|---|---|---|---|
+| reword commit 3 below | 1101 | 203 | `rebase` ×2, `commit` |
+| squash into the commit below | 907 | 365 | `rebase` 671 ms |
+| fixup into the commit below | 740 | 206 | `rebase` 557 ms |
+| drop commit 3 below | 727 | 365 | `rebase` 503 ms |
+| move commit down | 727 | 212 | `rebase` 489 ms |
+| rebase onto a branch | 727 | 738 | `rebase` 425 ms |
+| merge a branch | 736 | 740 | `merge` 182 ms |
+| stash all changes | 545 | 365 | `stash` 445 ms |
+| apply / pop a stash | 365 | 272 / 253 | `stash` 380 ms |
+| reword HEAD | 365 | 203 | `commit` 181 ms |
+| check out a commit | 442 | 342 | `checkout` 116 ms |
+| cherry-pick a commit | 364 | 223 | `cherry-pick` 128 ms |
+| revert a commit | 365 | 366 | `revert` 108 ms |
+
+"Merge a branch" and "rebase onto a branch" show no gain in their totals
+although their git process is gone: both end in the branches panel, whose
+main view starts a `git log --graph` that never finishes, and the time is
+how long the script takes to notice that. Revert sits on the same 180 ms
+step as before.
+
+## What is left
+
+1. **What the main view shows for the selection**: `git diff`, `git show`,
    `git stash show`, `git log --graph`. 10 to 30 ms each, but run on every
-   move of the cursor, so they are the most frequent git processes left.
-   Answering them means producing git's patch and graph output byte for byte,
-   colours and pager included. Much work for little time per call.
-8. **After every action**, lazygit 0.68 lets one `git log` run on for the
+   move of the cursor, and `git show` runs twice after most actions. They are
+   the only git processes left in most rows. Answering them means producing
+   git's patch and graph output byte for byte, colours and pager included.
+2. **Whatever the engine declines**: a rewrite, merge, pick or stash that
+   touches the same path on both sides, anything with staged changes during a
+   rewrite, stashes with untracked files, merges and signed commits in a
+   rewritten range, hooks. These run with git exactly as before.
+3. **The other kinds of merge and stash**: `--no-ff` and `--squash` merges,
+   stashing only staged or only unstaged changes, stashing untracked files.
+4. **After every action**, lazygit 0.68 lets one `git log` run on for the
    commits beyond the first 300 (the daemon serves the first page). It does
    not hold up the display.
 

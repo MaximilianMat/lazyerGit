@@ -49,6 +49,14 @@ def side_branch(wt):
     git(wt, "checkout", "-q", "-")
 
 
+def tracked_stash(wt):
+    """A stash entry holding a change to one tracked file."""
+    path = git(wt, "ls-files", "--", "*.java").split("\n")[0]
+    with open(os.path.join(wt, path), "a") as f:
+        f.write("stashed by the coverage run\n")
+    git(wt, "stash", "push", "-q", "-m", "cov")
+
+
 def remote(wt):
     e2e.setup_pull(0)(wt)
     # Something for the fetch to find: the remote's main one commit back is
@@ -79,9 +87,9 @@ ACTIONS = [
     dict(name="discard a file's changes", prep="status_dirty", keys=["2", "d"], go=ENTER),
     dict(name="stash all changes", prep="status_dirty", keys=["2", "s", "cov stash"], go=ENTER,
          cleanup=lambda wt: git(wt, "stash", "drop", "-q")),
-    dict(name="apply a stash", prep="status_clean", setup=lambda wt: (open(os.path.join(wt, "cov-stashed.txt"), "w").write("x\n"), git(wt, "stash", "push", "-q", "-u", "-m", "cov")),
+    dict(name="apply a stash", prep="status_clean", setup=tracked_stash,
          keys=["5", " "], go=ENTER, cleanup=lambda wt: git(wt, "stash", "drop", "-q")),
-    dict(name="pop a stash", prep="status_clean", setup=lambda wt: (open(os.path.join(wt, "cov-stashed.txt"), "w").write("x\n"), git(wt, "stash", "push", "-q", "-u", "-m", "cov")),
+    dict(name="pop a stash", prep="status_clean", setup=tracked_stash,
          keys=["5", "g"], go=ENTER),
     # ---- branches
     dict(name="new branch", prep="status_clean", keys=["3", "n", "scenario/cov-new"], go=ENTER),

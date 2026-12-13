@@ -3,8 +3,8 @@
 A fast replacement for lazygit's hot paths: commit, amend (HEAD and older
 commits), reword, drop, fixup, squash and move of commits, cherry-pick,
 revert, merging and rebasing onto a branch, moving a patch out of a commit
-into the index, switching branches, checking out a commit, switching worktrees
-and the local half of a fast-forward pull.
+into the index, the stash, switching branches, checking out a commit,
+switching worktrees and the local half of a fast-forward pull.
 
 The engine performs these operations in-process on the repository files.
 Anything it does not handle itself is declined and handed to real git, so the
@@ -103,9 +103,9 @@ compares the end states, ORIG_HEAD and the reflog.
 `scripts/lazygit_coverage.py` drives lazygit through about thirty everyday
 actions, as stock lazygit and with the daemon, and lists the git processes
 that still ran. The results and what they suggest doing next are in
-[docs/coverage.md](docs/coverage.md). In short: reword, drop, fixup, squash
-and move of older commits (an interactive rebase each) and the stash are the
-largest pieces left.
+[docs/coverage.md](docs/coverage.md). In short: what is left is the diff,
+show and log output of the main view, and whatever the engine declines because
+it needs git's content merge.
 
 ## Benchmarks
 
