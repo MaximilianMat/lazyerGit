@@ -75,6 +75,10 @@ class Lazygit:
         self.screen = b""
         self.cpu_seen = {}
         self.out_bytes = 0
+        self.started_argv = {}
+        self.start_count = 0
+        self.start_order = {}
+        self.commands = []  # (argv, milliseconds) of every git process that ended
 
     def pump(self, timeout=0.02):
         r, _, _ = select.select([self.fd], [], [], timeout)
@@ -110,10 +114,14 @@ class Lazygit:
             if ev.get("event") == "start":
                 self.running.add(sid)
                 self.git_count += 1
+                self.started_argv[sid] = ev.get("argv", [])
+                self.start_count += 1
+                self.start_order[sid] = self.start_count
                 self.last_activity = max(self.last_activity, trace_time(ev["time"]))
             elif ev.get("event") == "atexit":
                 self.running.discard(sid)
                 self.git_ms += ev.get("t_abs", 0) * 1000
+                self.commands.append((self.started_argv.pop(sid, []), ev.get("t_abs", 0) * 1000))
                 self.last_activity = max(self.last_activity, trace_time(ev["time"]))
 
     def settle(self, max_wait=120.0, after_bytes=-1):
