@@ -45,6 +45,8 @@ request and whether it answered it.
 - `scripts/probe.sh`: measures the shape and git/lazygit timings of a real
   repository (numbers only) so a synthetic one can be built to match.
 - `scripts/lazygit_e2e.py`: end-to-end latency of lazygit itself on a fixture.
+- `scripts/lazygit_coverage.py`: which lazygit actions still run git, and for
+  how long.
 
 ## Acceptance
 
@@ -93,6 +95,15 @@ remote on the same disk (lazygit, key press until idle, Linux):
 
 `tests/pull.rs` runs `git pull` on one fixture and the split on its twin and
 compares the end states, ORIG_HEAD and the reflog.
+
+## What is not covered yet
+
+`scripts/lazygit_coverage.py` drives lazygit through about thirty everyday
+actions, as stock lazygit and with the daemon, and lists the git processes
+that still ran. The results and what they suggest doing next are in
+[docs/coverage.md](docs/coverage.md). In short: reword, drop, fixup, squash
+and move of older commits (an interactive rebase each) and the stash are the
+largest pieces left.
 
 ## Benchmarks
 
