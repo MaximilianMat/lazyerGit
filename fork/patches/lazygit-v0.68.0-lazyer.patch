@@ -1,5 +1,72 @@
+diff --git a/pkg/commands/git_commands/commit_stream.go b/pkg/commands/git_commands/commit_stream.go
+index b8f483c..041b97b 100644
+--- a/pkg/commands/git_commands/commit_stream.go
++++ b/pkg/commands/git_commands/commit_stream.go
+@@ -1,11 +1,13 @@
+ package git_commands
+ 
+ import (
++	"fmt"
+ 	"sync"
+ 	"time"
+ 
+ 	"github.com/jesseduffield/lazygit/pkg/commands/models"
+ 	"github.com/jesseduffield/lazygit/pkg/commands/oscommands"
++	"github.com/jesseduffield/lazygit/pkg/lazyer"
+ 	"github.com/jesseduffield/lazygit/pkg/utils"
+ 	"github.com/sasha-s/go-deadlock"
+ )
+@@ -36,6 +38,10 @@ type commitStream struct {
+ 	stopOnce sync.Once
+ }
+ 
++// How many commits of a log are asked of the lazyer daemon; the views load
++// this many before they show anything (firstCommitBatchSize).
++const lazyerLogPage = 300
++
+ // git can run ahead of the reader by this many commits
+ const maxPendingCommits = 50_000
+ 
+@@ -56,12 +62,35 @@ func (self *CommitLoader) startCommitStream(opts CommitLogOptions) *commitStream
+ 		cmdObjs = []*oscommands.CmdObj{self.getLogCmd(opts, "--right-only"), self.getLogCmd(opts, "--left-only")}
+ 	}
+ 
++	// The lazyer daemon answers a log with a limit, without starting git. If
++	// it does so for this one, take the first commits from there, and let git
++	// output the ones after them: they are not on screen yet.
++	firstPage := 0
++	if !showDivergence && opts.Skip == 0 {
++		pageCmd := self.getLogCmd(opts, fmt.Sprintf("-%d", lazyerLogPage))
++		cmd := pageCmd.GetCmd()
++		if handled, code, _ := lazyer.Exec(cmd.Dir, cmd.Args[1:]); handled && code == 0 {
++			rest := opts
++			rest.Skip = lazyerLogPage
++			cmdObjs = []*oscommands.CmdObj{pageCmd, self.getLogCmd(rest)}
++			firstPage = lazyerLogPage
++		}
++	}
++
+ 	go utils.Safe(func() {
+ 		defer close(stream.done)
+-		for _, cmdObj := range cmdObjs {
++		count := 0
++		for i, cmdObj := range cmdObjs {
++			// A first page that isn't full has all the commits there are
++			if firstPage > 0 && i == 1 && count < firstPage {
++				return
++			}
+ 			stream.err = streamCommits(cmdObj.TerminateWhenClosed(stream.stopCh), opts.FilterPath, opts.FilterLines != nil, func(line string) (*models.Commit, bool) {
+ 				return self.extractCommitFromLine(opts.HashPool, line, showDivergence), false
+-			}, stream.add)
++			}, func(commit *models.Commit) bool {
++				count++
++				return stream.add(commit)
++			})
+ 			if stream.err != nil || isClosed(stream.stopCh) {
+ 				return
+ 			}
 diff --git a/pkg/commands/git_commands/patch.go b/pkg/commands/git_commands/patch.go
-index 39f6047..8088ab8 100644
+index 0b1af57..7fcf9ca 100644
 --- a/pkg/commands/git_commands/patch.go
 +++ b/pkg/commands/git_commands/patch.go
 @@ -11,6 +11,7 @@ import (
@@ -10,7 +77,7 @@ index 39f6047..8088ab8 100644
  	"github.com/samber/lo"
  	"github.com/stefanhaller/git-todo-parser/todo"
  )
-@@ -307,6 +308,28 @@ func (self *PatchCommands) MovePatchToSelectedCommit(commits []*models.Commit, s
+@@ -316,6 +317,28 @@ func (self *PatchCommands) MovePatchToSelectedCommit(commits []*models.Commit, s
  }
  
  func (self *PatchCommands) MovePatchIntoIndex(commits []*models.Commit, commitIdx int, stash bool) error {
@@ -40,7 +107,7 @@ index 39f6047..8088ab8 100644
  		if err := self.stash.Push(fmt.Sprintf(self.Tr.AutoStashForMovingPatchToIndex, commits[commitIdx].ShortHash())); err != nil {
  			return err
 diff --git a/pkg/commands/git_commands/rebase.go b/pkg/commands/git_commands/rebase.go
-index 74278b1..cc642ef 100644
+index b6cc787..0de3780 100644
 --- a/pkg/commands/git_commands/rebase.go
 +++ b/pkg/commands/git_commands/rebase.go
 @@ -9,6 +9,7 @@ import (
@@ -51,7 +118,7 @@ index 74278b1..cc642ef 100644
  	"github.com/jesseduffield/lazygit/pkg/utils"
  	"github.com/samber/lo"
  	"github.com/stefanhaller/git-todo-parser/todo"
-@@ -299,6 +300,12 @@ func (self *RebaseCommands) getHashOfLastCommitMade() (string, error) {
+@@ -311,6 +312,12 @@ func (self *RebaseCommands) getHashOfLastCommitMade() (string, error) {
  func (self *RebaseCommands) AmendTo(commits []*models.Commit, commitIndex int) error {
  	commit := commits[commitIndex]
  
@@ -61,11 +128,11 @@ index 74278b1..cc642ef 100644
 +		return nil
 +	}
 +
- 	if err := self.commit.CreateFixupCommit(commit.Hash()); err != nil {
- 		return err
- 	}
+ 	// The fixup commit is squashed into the commit right away, so skip the
+ 	// hooks if they would be skipped when amending the commit directly
+ 	skipHooks, err := self.commit.shouldSkipHooksWhenAmending(commit)
 diff --git a/pkg/commands/git_commands/sync.go b/pkg/commands/git_commands/sync.go
-index 603e5b8..c00dbc9 100644
+index 59f052d..1611332 100644
 --- a/pkg/commands/git_commands/sync.go
 +++ b/pkg/commands/git_commands/sync.go
 @@ -2,10 +2,12 @@ package git_commands
@@ -114,8 +181,8 @@ index 603e5b8..c00dbc9 100644
  		GitDirIf(opts.WorktreeGitDir != "", opts.WorktreeGitDir).
  		WorktreePathIf(opts.WorktreePath != "", opts.WorktreePath).
  		ToArgv()
-@@ -114,6 +133,36 @@ func (self *SyncCommands) Pull(task gocui.Task, opts PullOptions) error {
- 	return self.cmd.New(cmdArgs).AddEnvVars("GIT_SEQUENCE_EDITOR=:").PromptOnCredentialRequest(task).Run()
+@@ -126,6 +145,36 @@ func (self *SyncCommands) Pull(task gocui.Task, opts PullOptions) error {
+ 	}).Run()
  }
  
 +// pullFastForward is a pull whose local half is done by the lazyer daemon:
@@ -185,7 +252,7 @@ index 7369fa0..55afb19 100644
  	cmd.Stdout = &stdout
  	cmd.Stderr = io.Discard
 diff --git a/pkg/commands/oscommands/cmd_obj_runner.go b/pkg/commands/oscommands/cmd_obj_runner.go
-index 6178ac8..7184d79 100644
+index 508d804..d9aa744 100644
 --- a/pkg/commands/oscommands/cmd_obj_runner.go
 +++ b/pkg/commands/oscommands/cmd_obj_runner.go
 @@ -3,13 +3,16 @@ package oscommands
@@ -270,7 +337,7 @@ index 6178ac8..7184d79 100644
  	t := time.Now()
  
  	cmd := cmdObj.GetCmd()
-@@ -198,6 +231,79 @@ func (self *cmdObjRunner) RunAndProcessLines(cmdObj *CmdObj, onLine func(line st
+@@ -210,6 +243,79 @@ func (self *cmdObjRunner) RunAndProcessLines(cmdObj *CmdObj, onLine func(line st
  	return nil
  }
  
@@ -351,10 +418,10 @@ index 6178ac8..7184d79 100644
  	self.guiIO.logCommandFn(cmdObj.ToString(), true)
  }
 diff --git a/pkg/commands/patch/patch_builder.go b/pkg/commands/patch/patch_builder.go
-index 71c6972..fd9b54c 100644
+index efe75c3..ee6e9ba 100644
 --- a/pkg/commands/patch/patch_builder.go
 +++ b/pkg/commands/patch/patch_builder.go
-@@ -548,6 +548,26 @@ func (p *PatchBuilder) NewPatchRequired(from string, to string, reverse bool) bo
+@@ -600,6 +600,26 @@ func (p *PatchBuilder) NewPatchRequired(from string, to string, reverse bool) bo
  	return from != p.From || to != p.To || reverse != p.reverse
  }
  
@@ -362,7 +429,7 @@ index 71c6972..fd9b54c 100644
 +// as a whole: no line selections and no renames. ok is false otherwise, or
 +// when the patch is empty.
 +func (p *PatchBuilder) WholeFilesOnly() (files []string, ok bool) {
-+	for name, info := range p.snapshotFileInfoMap() {
++	for name, info := range p.fileInfoCopies() {
 +		switch info.mode {
 +		case UNSELECTED:
 +		case WHOLE:
@@ -379,8 +446,8 @@ index 71c6972..fd9b54c 100644
 +}
 +
  func (p *PatchBuilder) AllFilesInPatch() []string {
- 	return lo.Keys(p.snapshotFileInfoMap())
- }
+ 	p.mutex.Lock()
+ 	defer p.mutex.Unlock()
 diff --git a/pkg/lazyer/lazyer.go b/pkg/lazyer/lazyer.go
 new file mode 100644
 index 0000000..a3c83ea
