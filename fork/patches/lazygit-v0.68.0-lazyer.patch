@@ -107,7 +107,7 @@ index 0b1af57..7fcf9ca 100644
  		if err := self.stash.Push(fmt.Sprintf(self.Tr.AutoStashForMovingPatchToIndex, commits[commitIdx].ShortHash())); err != nil {
  			return err
 diff --git a/pkg/commands/git_commands/rebase.go b/pkg/commands/git_commands/rebase.go
-index b6cc787..41b5880 100644
+index b6cc787..26cc7f2 100644
 --- a/pkg/commands/git_commands/rebase.go
 +++ b/pkg/commands/git_commands/rebase.go
 @@ -9,6 +9,7 @@ import (
@@ -199,6 +199,19 @@ index b6cc787..41b5880 100644
  	// The fixup commit is squashed into the commit right away, so skip the
  	// hooks if they would be skipped when amending the commit directly
  	skipHooks, err := self.commit.shouldSkipHooksWhenAmending(commit)
+@@ -475,6 +522,12 @@ func (self *RebaseCommands) BeginInteractiveRebaseForCommitRange(
+ 
+ // RebaseBranch interactive rebases onto a branch
+ func (self *RebaseCommands) RebaseBranch(branchName string) error {
++	// The lazyer daemon re-applies the commits on the branch without a
++	// rebase. If it declines, carry on as usual.
++	if self.viaLazyer([]string{"lazyer-rebase-onto", branchName}) {
++		return nil
++	}
++
+ 	return self.PrepareInteractiveRebaseCommand(PrepareInteractiveRebaseCommandOpts{baseHashOrRoot: branchName}).Run()
+ }
+ 
 diff --git a/pkg/commands/git_commands/sync.go b/pkg/commands/git_commands/sync.go
 index 59f052d..1611332 100644
 --- a/pkg/commands/git_commands/sync.go

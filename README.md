@@ -1,9 +1,10 @@
 # lazyerGit
 
 A fast replacement for lazygit's hot paths: commit, amend (HEAD and older
-commits), reword, drop, fixup, squash and move of commits, moving a patch out
-of a commit into the index, switching branches, switching worktrees and the
-local half of a fast-forward pull.
+commits), reword, drop, fixup, squash and move of commits, cherry-pick,
+revert, merging and rebasing onto a branch, moving a patch out of a commit
+into the index, switching branches, checking out a commit, switching worktrees
+and the local half of a fast-forward pull.
 
 The engine performs these operations in-process on the repository files.
 Anything it does not handle itself is declined and handed to real git, so the

@@ -141,6 +141,8 @@ impl Native {
                 (["HEAD"] | ["-q", "HEAD"], Head::Branch(name, _)) => ok(format!("{name}\n")),
                 (["--short", "HEAD"], Head::Branch(name, _)) => ok(format!("{}\n", name.strip_prefix("refs/heads/").unwrap_or(&name))),
                 (["-q", "HEAD"], Head::Detached(_)) => Ok(Emulated { stdout: Vec::new(), code: 1 }),
+                // "fatal: ref HEAD is not a symbolic ref", on stderr.
+                (["HEAD"], Head::Detached(_)) => Ok(Emulated { stdout: Vec::new(), code: 128 }),
                 _ => unsupported("symbolic-ref form"),
             },
             "commit" => self.emu_commit(r, shared, rest),
@@ -200,6 +202,28 @@ impl Native {
                 r.rewrite(&Rewrite::Move { onto: rest[0].to_string(), commits: rest[1..].iter().map(|s| s.to_string()).collect() }, &who)?;
                 ok("")
             }
+            "lazyer-rebase-onto" if rest.len() == 1 => {
+                let who = current_ident(shared)?;
+                let Some(target) = resolve_commit(r, rest[0])? else { return unsupported("unknown revision") };
+                r.rebase_onto(&target, &who)?;
+                ok("")
+            }
+            // `git cherry-pick` as lazygit pastes copied commits.
+            "cherry-pick" => {
+                let Some(commits) = rest.strip_prefix(&["--allow-empty", "--empty=keep", "--keep-redundant-commits"]) else {
+                    return unsupported("cherry-pick form");
+                };
+                self.cherry_pick(&r.l.worktree, &full_ids(commits)?, &current_ident(shared)?)?;
+                ok("")
+            }
+            "revert" => {
+                self.revert(&r.l.worktree, &full_ids(rest)?, &current_ident(shared)?)?;
+                ok("")
+            }
+            "merge" => match rest {
+                ["--no-edit", branch] | ["--no-edit", "--ff", branch] => ok(self.merge_branch(&r.l.worktree, branch, &current_ident(shared)?)?),
+                _ => unsupported("merge form"),
+            },
             // The two halves around a pull's fetch; see `pull.rs`.
             "lazyer-pull-check" => ok(self.pull_check(r, shared, rest)?),
             "lazyer-pull-finish" if !rest.is_empty() => ok(self.pull_finish(r, shared, rest[0], &rest[1..])?),
@@ -682,6 +706,19 @@ impl Native {
             _ => {}
         }
         let [branch] = rest else { return unsupported("checkout form") };
+        // A full commit id that is not also the name of something: detach there.
+        if branch.len() == 40 && branch.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+            let named = [format!("refs/heads/{branch}"), format!("refs/tags/{branch}"), format!("refs/remotes/{branch}")];
+            if named.iter().any(|n| refs::resolve(&r.l, n).ok().flatten().is_some()) || r.l.worktree.join(branch).exists() {
+                return unsupported("ambiguous checkout argument");
+            }
+            let oid = unhex(branch)?;
+            if r.odb.read(&oid)?.0 != Kind::Commit {
+                return unsupported("not a commit");
+            }
+            r.switch_detached(&oid)?;
+            return ok("");
+        }
         if branch.starts_with('-') || refs::resolve(&r.l, &format!("refs/heads/{branch}"))?.is_none() {
             return unsupported("not a local branch");
         }
@@ -790,6 +827,14 @@ fn resolve_name(r: &Repo, name: &str) -> Result<Option<Oid>> {
         return unsupported("abbreviated id or pseudo-ref");
     }
     Ok(None)
+}
+
+/// Arguments that all have to be full commit ids.
+fn full_ids(args: &[&str]) -> Result<Vec<String>> {
+    if args.is_empty() || !args.iter().all(|a| a.len() == 40 && a.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())) {
+        return unsupported("not a list of full commit ids");
+    }
+    Ok(args.iter().map(|a| a.to_string()).collect())
 }
 
 /// The object a tag object finally points to; any other object is itself.
