@@ -32,6 +32,9 @@ pub struct Settings {
     pub excludes_file: Option<PathBuf>,
     pub ignore_case: bool,
     pub precompose_unicode: bool,
+    /// Configuration that changes what a rebase does to the commits it
+    /// replays or to other refs (`rebase.updateRefs`, `commit.cleanup`, ...).
+    pub rewrite_needs_git: Option<String>,
 }
 
 pub struct Repo<'a> {
@@ -77,7 +80,7 @@ impl Repo<'_> {
         Ok(())
     }
 
-    fn commit_of(&self, oid: &Oid) -> Result<RawCommit> {
+    pub(crate) fn commit_of(&self, oid: &Oid) -> Result<RawCommit> {
         let (kind, data) = self.odb.read(oid)?;
         if kind != Kind::Commit {
             bail!("{} is not a commit", hex(oid));
@@ -104,6 +107,23 @@ impl Repo<'_> {
             Head::Detached(old) => {
                 refs::set_head_detached(&self.l, new)?;
                 refs::log_head(&self.l, Some(old), new, who, message)
+            }
+        }
+    }
+
+    /// Record a finished rewrite the way a rebase does: HEAD's reflog gets a
+    /// start and a finish entry. Lazygit's undo looks for exactly this pair
+    /// to find the state before the rebase.
+    pub(crate) fn finish_rebase(&self, head: &Head, old: &Oid, onto: &Oid, new: &Oid, who: &Ident) -> Result<()> {
+        refs::log_head(&self.l, Some(old), onto, who, &format!("rebase (start): checkout {}", hex(onto)))?;
+        match head {
+            Head::Branch(name, _) => {
+                refs::update_ref(&self.l, name, new, Some(old), who, &format!("rebase (finish): {name} onto {}", hex(onto)))?;
+                refs::log_head(&self.l, Some(onto), new, who, &format!("rebase (finish): returning to {name}"))
+            }
+            Head::Detached(_) => {
+                refs::set_head_detached(&self.l, new)?;
+                refs::log_head(&self.l, Some(onto), new, who, "rebase (finish): returning to detached HEAD")
             }
         }
     }
@@ -173,6 +193,32 @@ impl Repo<'_> {
         Ok(())
     }
 
+    /// `git commit --amend --only -m <message>`: a new message for HEAD.
+    /// Staged changes stay staged and are not part of the commit.
+    pub fn reword_head(&self, message: &str, committer: &Ident) -> Result<()> {
+        self.no_hooks(&["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-rewrite", "reference-transaction"])?;
+        self.nothing_in_progress()?;
+        if self.settings.gpg_sign {
+            return unsupported("commit signing");
+        }
+        if let Some(why) = &self.settings.rewrite_needs_git {
+            return unsupported(why.clone());
+        }
+        let head = refs::read_head(&self.l)?;
+        let Some(tip) = head.oid() else { bail!("nothing to amend") };
+        let old = self.commit_of(&tip)?;
+        if old.is_signed() || !old.extra.is_empty() {
+            return unsupported("commit with extra headers");
+        }
+        let message = cleanup_message(message);
+        if message.is_empty() {
+            bail!("aborting commit due to empty commit message");
+        }
+        let new = RawCommit { committer: ident_line(committer), message: message.into_bytes(), ..old };
+        let oid = self.odb.write(Kind::Commit, &new.serialize())?;
+        self.move_head(&head, &oid, committer, &format!("commit (amend): {}", new.subject()))
+    }
+
     /// The commits above `target` up to `tip`, oldest first.
     fn chain_above(&self, target: &Oid, tip: &Oid) -> Result<Vec<RawCommit>> {
         let mut chain = Vec::new();
@@ -213,7 +259,7 @@ impl Repo<'_> {
         Ok((parent, parent_tree))
     }
 
-    fn rewrite_preconditions(&self) -> Result<()> {
+    pub(crate) fn rewrite_preconditions(&self) -> Result<()> {
         self.no_hooks(&[
             "pre-commit",
             "prepare-commit-msg",
@@ -258,7 +304,7 @@ impl Repo<'_> {
             return unsupported("the rewritten history does not end at the staged state");
         }
         refs::set_orig_head(&self.l, &tip)?;
-        self.move_head(&head, &new_tip, committer, &format!("rebase (finish): amend {}", &hex(&target)[..7]))
+        self.finish_rebase(&head, &tip, &unhex(&new_target.parents[0])?, &new_tip, committer)
         // The index already holds the final tree and the worktree was never
         // part of this: nothing else to do.
     }
@@ -339,7 +385,7 @@ impl Repo<'_> {
         let rewritten_oid = self.odb.write(Kind::Commit, &rewritten.serialize())?;
         let (new_tip, _) = self.replay(&chain, rewritten_oid, new_tree, committer)?;
         refs::set_orig_head(&self.l, &tip)?;
-        self.move_head(&head, &new_tip, committer, &format!("rebase (finish): move patch out of {}", &hex(&commit)[..7]))
+        self.finish_rebase(&head, &tip, &unhex(&rewritten.parents[0])?, &new_tip, committer)
     }
 
     /// The checks and the plan for switching this worktree to `branch`.

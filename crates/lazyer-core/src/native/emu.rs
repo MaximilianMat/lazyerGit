@@ -11,6 +11,7 @@
 use super::commitobj::RawCommit;
 use super::ops::Repo;
 use super::refs::{self, Head};
+use super::rewrite::Rewrite;
 use super::stage;
 use super::tree::{hex, unhex, Kind, Oid};
 use super::view::{self, Commits};
@@ -173,6 +174,30 @@ impl Native {
                     return unsupported("whitespace configuration");
                 }
                 r.apply_cached(&std::fs::read(file)?, reverse)?;
+                ok("")
+            }
+            // Edits of the commits below HEAD, which lazygit does with an
+            // interactive rebase; see `rewrite.rs`. Commits are full ids.
+            "lazyer-reword" if rest.len() == 2 || rest.len() == 3 => {
+                let who = current_ident(shared)?;
+                r.rewrite(&Rewrite::Reword { commit: rest[0].to_string(), message: rest[1..].join("\n\n") }, &who)?;
+                ok("")
+            }
+            "lazyer-rebase" if rest.len() >= 2 => {
+                let who = current_ident(shared)?;
+                let commits: Vec<String> = rest[1..].iter().map(|s| s.to_string()).collect();
+                let what = match rest[0] {
+                    "drop" => Rewrite::Drop { commits },
+                    "fixup" => Rewrite::Fixup { commits, squash: false },
+                    "squash" => Rewrite::Fixup { commits, squash: true },
+                    _ => return unsupported("rebase action"),
+                };
+                r.rewrite(&what, &who)?;
+                ok("")
+            }
+            "lazyer-move-commits" if rest.len() >= 2 => {
+                let who = current_ident(shared)?;
+                r.rewrite(&Rewrite::Move { onto: rest[0].to_string(), commits: rest[1..].iter().map(|s| s.to_string()).collect() }, &who)?;
                 ok("")
             }
             // The two halves around a pull's fetch; see `pull.rs`.
@@ -676,6 +701,17 @@ impl Native {
         sorted.sort();
         if sorted == ["--allow-empty", "--amend", "--no-edit"] || sorted == ["--allow-empty", "--allow-empty-message", "--amend", "--no-edit"] {
             self.amend_head(&r.l.worktree, &who)?;
+            return ok("");
+        }
+        // `git commit --allow-empty --amend --only -m <summary> [-m <description>]`:
+        // a new message for HEAD.
+        if let ["--allow-empty", "--amend", "--only", "-m", summary, more @ ..] = rest {
+            let message = match more {
+                [] => summary.to_string(),
+                ["-m", description] => format!("{summary}\n\n{description}"),
+                _ => return unsupported("commit form"),
+            };
+            r.reword_head(&message, &who)?;
             return ok("");
         }
         let mut paragraphs = Vec::new();

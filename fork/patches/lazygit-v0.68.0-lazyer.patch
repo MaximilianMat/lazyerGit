@@ -107,7 +107,7 @@ index 0b1af57..7fcf9ca 100644
  		if err := self.stash.Push(fmt.Sprintf(self.Tr.AutoStashForMovingPatchToIndex, commits[commitIdx].ShortHash())); err != nil {
  			return err
 diff --git a/pkg/commands/git_commands/rebase.go b/pkg/commands/git_commands/rebase.go
-index b6cc787..0de3780 100644
+index b6cc787..41b5880 100644
 --- a/pkg/commands/git_commands/rebase.go
 +++ b/pkg/commands/git_commands/rebase.go
 @@ -9,6 +9,7 @@ import (
@@ -118,7 +118,75 @@ index b6cc787..0de3780 100644
  	"github.com/jesseduffield/lazygit/pkg/utils"
  	"github.com/samber/lo"
  	"github.com/stefanhaller/git-todo-parser/todo"
-@@ -311,6 +312,12 @@ func (self *RebaseCommands) getHashOfLastCommitMade() (string, error) {
+@@ -41,6 +42,18 @@ func (self *RebaseCommands) RewordCommit(commits []*models.Commit, index int, su
+ 		return errors.New(self.Tr.DisabledForGPG)
+ 	}
+ 
++	// The lazyer daemon writes the reworded commit and the ones above it
++	// directly, without a rebase. If it declines, carry on as usual.
++	if !self.commit.ShouldSkipHooks(summary, description) {
++		args := []string{"lazyer-reword", commits[index].Hash(), summary}
++		if description != "" {
++			args = append(args, description)
++		}
++		if self.viaLazyer(args) {
++			return nil
++		}
++	}
++
+ 	err := self.BeginInteractiveRebaseForCommit(commits, index, false)
+ 	if err != nil {
+ 		return err
+@@ -145,6 +158,15 @@ func (self *RebaseCommands) MoveCommitsTo(
+ 		return commit.Hash()
+ 	})
+ 
++	// Without branches to carry along, the move is: take the commits out and
++	// put them back on top of the commit at destinationIdx. The lazyer daemon
++	// does that without a rebase. If it declines, carry on as usual.
++	if len(branchesAbove) == 0 && destinationIdx < len(commits) {
++		if self.viaLazyer(append([]string{"lazyer-move-commits", commits[destinationIdx].Hash()}, hashes...)) {
++			return nil
++		}
++	}
++
+ 	return self.PrepareInteractiveRebaseCommand(PrepareInteractiveRebaseCommandOpts{
+ 		baseHashOrRoot: getBaseHashOrRoot(commits, baseIdx),
+ 		instruction:    daemon.NewMoveCommitTodosInstruction(hashes, destination),
+@@ -170,6 +192,18 @@ func (self *RebaseCommands) InteractiveRebase(commits []*models.Commit, startIdx
+ 
+ 	self.os.LogCommand(logTodoChanges(changes), false)
+ 
++	// Dropping commits and folding them into the commit below is something the
++	// lazyer daemon does without a rebase. If it declines, carry on as usual.
++	if flag == "" && len(changes) == endIdx-startIdx+1 && (action == todo.Drop || action == todo.Fixup || action == todo.Squash) {
++		args := []string{"lazyer-rebase", action.String()}
++		for _, change := range changes {
++			args = append(args, change.Hash)
++		}
++		if self.viaLazyer(args) {
++			return nil
++		}
++	}
++
+ 	return self.PrepareInteractiveRebaseCommand(PrepareInteractiveRebaseCommandOpts{
+ 		baseHashOrRoot: baseHashOrRoot,
+ 		overrideEditor: true,
+@@ -177,6 +211,13 @@ func (self *RebaseCommands) InteractiveRebase(commits []*models.Commit, startIdx
+ 	}).Run()
+ }
+ 
++// viaLazyer asks the lazyer daemon to carry out one of its own commands in
++// this worktree, and reports whether it did.
++func (self *RebaseCommands) viaLazyer(args []string) bool {
++	handled, code, _ := lazyer.Exec(self.repoPaths.WorktreePath(), args)
++	return handled && code == 0
++}
++
+ func (self *RebaseCommands) EditRebase(branchRef string) error {
+ 	msg := utils.ResolvePlaceholderString(
+ 		self.Tr.Log.EditRebase,
+@@ -311,6 +352,12 @@ func (self *RebaseCommands) getHashOfLastCommitMade() (string, error) {
  func (self *RebaseCommands) AmendTo(commits []*models.Commit, commitIndex int) error {
  	commit := commits[commitIndex]
  

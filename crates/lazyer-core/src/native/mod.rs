@@ -10,6 +10,7 @@ pub mod ops;
 pub mod patch;
 pub mod pull;
 pub mod refs;
+pub mod rewrite;
 pub mod similarity;
 pub mod stage;
 pub mod status;
@@ -121,7 +122,20 @@ impl Native {
             let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
             Some(base.join("git").join("ignore"))
         });
+        let rewrite_needs_git = [
+            "rebase.updateRefs",
+            "commit.cleanup",
+            "core.commentChar",
+            "core.commentString",
+            "rebase.missingCommitsCheck",
+            "merge.directoryRenames",
+            "merge.renames",
+        ]
+        .into_iter()
+        .find(|key| cfg.string(*key).is_some())
+        .map(str::to_string);
         Settings {
+            rewrite_needs_git,
             content_needs_git,
             gpg_sign: cfg.boolean("commit.gpgSign").unwrap_or(false),
             hooks_dir,
@@ -211,6 +225,16 @@ impl Native {
     /// [`Repo::move_patch_text_to_index`].
     pub fn move_patch_text_to_index(&self, wt: &Path, commit: &str, patch: &[u8], committer: &Ident) -> Result<()> {
         self.with_repo(wt, |r| r.move_patch_text_to_index(commit, patch, committer))
+    }
+
+    /// A new message for HEAD; see [`Repo::reword_head`].
+    pub fn reword_head(&self, wt: &Path, message: &str, committer: &Ident) -> Result<()> {
+        self.with_repo(wt, |r| r.reword_head(message, committer))
+    }
+
+    /// Edit the commits below HEAD; see [`rewrite::Rewrite`].
+    pub fn rewrite(&self, wt: &Path, what: &rewrite::Rewrite, committer: &Ident) -> Result<()> {
+        self.with_repo(wt, |r| r.rewrite(what, committer))
     }
 
     /// Everything of `load_view` except the file status, for when the status
