@@ -66,7 +66,7 @@ impl Repo<'_> {
         self.l.worktree.join(OsStr::from_bytes(path))
     }
 
-    fn content_guard(&self, index: &Index) -> Result<()> {
+    pub(crate) fn content_guard(&self, index: &Index) -> Result<()> {
         if let Some(why) = &self.settings.content_needs_git {
             return unsupported(why.clone());
         }
@@ -100,7 +100,7 @@ impl Repo<'_> {
 
     /// Make the index entries of `wanted` paths equal to the given tree
     /// entries (`None` removes the path).
-    fn set_entries(&self, index: &mut Index, wanted: &[(Vec<u8>, Slot)]) -> Result<()> {
+    pub(crate) fn set_entries(&self, index: &mut Index, wanted: &[(Vec<u8>, Slot)]) -> Result<()> {
         for (path, slot) in wanted {
             match (slot, index.find(path)) {
                 (Some((mode, oid)), found) => {

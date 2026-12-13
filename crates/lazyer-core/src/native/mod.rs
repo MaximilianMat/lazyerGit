@@ -13,6 +13,7 @@ pub mod refs;
 pub mod rewrite;
 pub mod similarity;
 pub mod stage;
+pub mod stash;
 pub mod status;
 pub mod tree;
 pub mod view;
@@ -261,6 +262,16 @@ impl Native {
     /// `target` (a full id); see [`Repo::rebase_onto`].
     pub fn rebase_onto(&self, wt: &Path, target: &str, committer: &Ident) -> Result<()> {
         self.with_repo(wt, |r| r.rebase_onto(&tree::unhex(target)?, committer))
+    }
+
+    /// `git stash apply` (and `pop`) of entry `n`; see [`Repo::stash_apply`].
+    pub fn stash_apply(&self, wt: &Path, n: usize, pop: bool) -> Result<()> {
+        self.with_repo(wt, |r| r.stash_apply(n, pop))
+    }
+
+    /// `git stash drop` of entry `n`.
+    pub fn stash_drop(&self, wt: &Path, n: usize) -> Result<()> {
+        self.with_repo(wt, |r| r.stash_drop(n))
     }
 
     /// A new message for HEAD; see [`Repo::reword_head`].

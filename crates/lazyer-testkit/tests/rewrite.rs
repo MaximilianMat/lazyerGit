@@ -63,6 +63,9 @@ fn rebase(wt: &Path, base: &str, todo: &[String]) -> anyhow::Result<()> {
     .map(|_| ())
 }
 
+/// Base, todo list and, for a reword, the new message.
+type GitTodo = (String, Vec<String>, Option<&'static str>);
+
 struct Case {
     name: &'static str,
     /// Extra preparation after the history exists.
@@ -70,7 +73,7 @@ struct Case {
     /// The edit, given the commits newest first.
     what: fn(&[String]) -> Rewrite,
     /// The same with git: base and todo list; for a reword also the message.
-    todo: fn(&[String]) -> (String, Vec<String>, Option<&'static str>),
+    todo: fn(&[String]) -> GitTodo,
     /// Git does it, the engine has to decline.
     declined: bool,
 }

@@ -218,6 +218,54 @@ pub fn create_ref(l: &Layout, name: &str, oid: &Oid) -> Result<()> {
     })
 }
 
+/// Whether [`drop_reflog_entry`] can remove entry `n` (0 is the newest) of
+/// the ref's log: taking the last entry deletes the ref, which is git's to do
+/// when the ref is also in `packed-refs`.
+pub fn check_reflog_drop(l: &Layout, name: &str, n: usize) -> Result<()> {
+    let text = std::fs::read_to_string(l.log_file(name)).with_context(|| format!("no reflog for {name}"))?;
+    let count = text.lines().count();
+    if n >= count {
+        bail!("{name} has no entry {n}");
+    }
+    if count == 1 && packed(l).refs.binary_search_by(|(r, _)| r.as_str().cmp(name)).is_ok() {
+        return unsupported("deleting a packed ref");
+    }
+    Ok(())
+}
+
+/// `git reflog delete --rewrite --updateref <name>@{n}`: remove the entry,
+/// let the entry after it continue from the one before, and point the ref at
+/// the newest entry left. Without entries left the ref and its log go.
+pub fn drop_reflog_entry(l: &Layout, name: &str, n: usize) -> Result<()> {
+    check_reflog_drop(l, name, n)?;
+    let log = l.log_file(name);
+    let text = std::fs::read_to_string(&log)?;
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let at = lines.len() - 1 - n;
+    lines.remove(at);
+    if let Some(next) = lines.get(at).cloned() {
+        let before = if at == 0 { "0".repeat(40) } else { lines[at - 1].split(' ').nth(1).context("malformed reflog")?.to_string() };
+        let (_, rest) = next.split_once(' ').context("malformed reflog")?;
+        lines[at] = format!("{before} {rest}");
+    }
+    match lines.last() {
+        Some(last) => {
+            let newest = unhex(last.split(' ').nth(1).context("malformed reflog")?)?;
+            replace_file(&l.ref_file(name), format!("{}\n", hex(&newest)).as_bytes())?;
+            let mut content = lines.join("\n");
+            content.push('\n');
+            let tmp = log.with_extension("lazyer-tmp");
+            std::fs::write(&tmp, content)?;
+            std::fs::rename(&tmp, &log)?;
+        }
+        None => {
+            std::fs::remove_file(l.ref_file(name))?;
+            std::fs::remove_file(&log)?;
+        }
+    }
+    Ok(())
+}
+
 /// Record a movement of HEAD in its reflog. Used when the checked-out branch
 /// moved or when HEAD itself was repointed.
 pub fn log_head(l: &Layout, old: Option<&Oid>, new: &Oid, who: &Ident, message: &str) -> Result<()> {
