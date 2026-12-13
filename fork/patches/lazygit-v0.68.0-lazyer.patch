@@ -213,7 +213,7 @@ index b6cc787..26cc7f2 100644
  }
  
 diff --git a/pkg/commands/git_commands/sync.go b/pkg/commands/git_commands/sync.go
-index 59f052d..85cdaae 100644
+index 59f052d..2b4cc01 100644
 --- a/pkg/commands/git_commands/sync.go
 +++ b/pkg/commands/git_commands/sync.go
 @@ -2,10 +2,12 @@ package git_commands
@@ -229,7 +229,47 @@ index 59f052d..85cdaae 100644
  	"github.com/samber/lo"
  )
  
-@@ -100,11 +102,28 @@ type PullOptions struct {
+@@ -19,6 +21,12 @@ func NewSyncCommands(gitCommon *GitCommon) *SyncCommands {
+ 	}
+ }
+ 
++// overNetwork prepares a command that talks to a remote; see
++// lazyer.SSHReuseEnv. Without LAZYER_SSH_REUSE=1 it changes nothing.
++func (self *SyncCommands) overNetwork(cmdObj *oscommands.CmdObj) *oscommands.CmdObj {
++	return cmdObj.AddEnvVars(lazyer.SSHReuseEnv(self.config.gitConfig.Get("core.sshCommand"), self.config.gitConfig.Get("ssh.variant"))...)
++}
++
+ type PushOpts struct {
+ 	Force          bool
+ 	ForceWithLease bool
+@@ -45,7 +53,7 @@ func (self *SyncCommands) PushCmdObj(task gocui.Task, opts PushOpts) (*oscommand
+ 		Arg(opts.Refspecs...).
+ 		ToArgv()
+ 
+-	cmdObj := self.cmd.New(cmdArgs).PromptOnCredentialRequest(task)
++	cmdObj := self.overNetwork(self.cmd.New(cmdArgs)).PromptOnCredentialRequest(task)
+ 	return cmdObj, nil
+ }
+ 
+@@ -69,7 +77,7 @@ func (self *SyncCommands) fetchCommandBuilder(fetchAll bool) *GitCommandBuilder
+ func (self *SyncCommands) FetchCmdObj(task gocui.Task) *oscommands.CmdObj {
+ 	cmdArgs := self.fetchCommandBuilder(self.UserConfig().Git.FetchAll).ToArgv()
+ 
+-	cmdObj := self.cmd.New(cmdArgs)
++	cmdObj := self.overNetwork(self.cmd.New(cmdArgs))
+ 	cmdObj.PromptOnCredentialRequest(task)
+ 	return cmdObj
+ }
+@@ -81,7 +89,7 @@ func (self *SyncCommands) Fetch(task gocui.Task) error {
+ func (self *SyncCommands) FetchBackgroundCmdObj() *oscommands.CmdObj {
+ 	cmdArgs := self.fetchCommandBuilder(self.UserConfig().Git.FetchAll).ToArgv()
+ 
+-	cmdObj := self.cmd.New(cmdArgs)
++	cmdObj := self.overNetwork(self.cmd.New(cmdArgs))
+ 	cmdObj.DontLog().FailOnCredentialRequest()
+ 	cmdObj.SuppressOutputUnlessError()
+ 	return cmdObj
+@@ -100,18 +108,35 @@ type PullOptions struct {
  }
  
  func (self *SyncCommands) Pull(task gocui.Task, opts PullOptions) error {
@@ -262,7 +302,15 @@ index 59f052d..85cdaae 100644
  		GitDirIf(opts.WorktreeGitDir != "", opts.WorktreeGitDir).
  		WorktreePathIf(opts.WorktreePath != "", opts.WorktreePath).
  		ToArgv()
-@@ -126,6 +145,44 @@ func (self *SyncCommands) Pull(task gocui.Task, opts PullOptions) error {
+ 
+ 	// setting GIT_SEQUENCE_EDITOR to ':' as a way of skipping it, in case the user
+ 	// has 'pull.rebase = interactive' configured.
+-	cmdObj := self.cmd.New(cmdArgs).AddEnvVars("GIT_SEQUENCE_EDITOR=:").PromptOnCredentialRequest(task)
++	cmdObj := self.overNetwork(self.cmd.New(cmdArgs)).AddEnvVars("GIT_SEQUENCE_EDITOR=:").PromptOnCredentialRequest(task)
+ 
+ 	// With pull.rebase set, a lock error can stop the pull partway through its
+ 	// rebase.
+@@ -126,6 +151,44 @@ func (self *SyncCommands) Pull(task gocui.Task, opts PullOptions) error {
  	}).Run()
  }
  
@@ -291,7 +339,7 @@ index 59f052d..85cdaae 100644
 +	}
 +
 +	fetchArgs := NewGitCmd("fetch").Arg("--update-head-ok").Arg(remoteArgs...).ToArgv()
-+	if err := self.cmd.New(fetchArgs).PromptOnCredentialRequest(task).Run(); err != nil {
++	if err := self.overNetwork(self.cmd.New(fetchArgs)).PromptOnCredentialRequest(task).Run(); err != nil {
 +		// The pull would have failed here as well, with the same message.
 +		return true, err
 +	}
@@ -307,6 +355,22 @@ index 59f052d..85cdaae 100644
  // Fetches the given branches of the given remote, updating their
  // remote-tracking branches. Local branches are left alone, including the ones
  // that track them.
+@@ -147,7 +210,7 @@ func (self *SyncCommands) FetchRemoteBranches(
+ 		Arg(refspecs...).
+ 		ToArgv()
+ 
+-	return self.cmd.New(cmdArgs).PromptOnCredentialRequest(task).Run()
++	return self.overNetwork(self.cmd.New(cmdArgs)).PromptOnCredentialRequest(task).Run()
+ }
+ 
+ func (self *SyncCommands) FetchRemote(task gocui.Task, remoteName string) error {
+@@ -155,5 +218,5 @@ func (self *SyncCommands) FetchRemote(task gocui.Task, remoteName string) error
+ 		Arg(remoteName).
+ 		ToArgv()
+ 
+-	return self.cmd.New(cmdArgs).PromptOnCredentialRequest(task).Run()
++	return self.overNetwork(self.cmd.New(cmdArgs)).PromptOnCredentialRequest(task).Run()
+ }
 diff --git a/pkg/commands/git_config/get_key.go b/pkg/commands/git_config/get_key.go
 index 7369fa0..55afb19 100644
 --- a/pkg/commands/git_config/get_key.go
@@ -539,10 +603,10 @@ index efe75c3..ee6e9ba 100644
  	defer p.mutex.Unlock()
 diff --git a/pkg/lazyer/lazyer.go b/pkg/lazyer/lazyer.go
 new file mode 100644
-index 0000000..ded3e80
+index 0000000..df08a3b
 --- /dev/null
 +++ b/pkg/lazyer/lazyer.go
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,209 @@
 +// Package lazyer lets lazygit ask the lazyer daemon for the result of a git
 +// command instead of starting git. The daemon answers only command lines it
 +// reproduces exactly; everything else is declined and runs as before.
@@ -559,6 +623,7 @@ index 0000000..ded3e80
 +	"os"
 +	"os/exec"
 +	"path/filepath"
++	"strings"
 +	"sync"
 +	"sync/atomic"
 +	"syscall"
@@ -621,6 +686,42 @@ index 0000000..ded3e80
 +// remote-tracking branches as they are.
 +func NarrowPull() bool {
 +	return os.Getenv("LAZYER_PULL_NARROW") == "1"
++}
++
++// SSHReuseEnv returns the environment for a git command that talks to a
++// remote which makes ssh keep its connection open and use it again for the
++// next command (LAZYER_SSH_REUSE=1), or nil. Connecting and authenticating is
++// most of the time of a small fetch or push over ssh.
++//
++// Nothing is returned, and so nothing changes, unless it was asked for and
++// ssh is git's default: no GIT_SSH or GIT_SSH_COMMAND in the environment, and
++// neither core.sshCommand nor ssh.variant configured (their values are passed
++// in). The first connection is made, and asks for whatever it asks for, as
++// always; it then stays open for two minutes after its last use.
++func SSHReuseEnv(coreSSHCommand string, sshVariant string) []string {
++	setup.Do(initialise)
++	if os.Getenv("LAZYER_SSH_REUSE") != "1" || socketPath == "" {
++		return nil
++	}
++	if os.Getenv("GIT_SSH") != "" || os.Getenv("GIT_SSH_COMMAND") != "" || coreSSHCommand != "" || sshVariant != "" {
++		return nil
++	}
++	dir := filepath.Dir(socketPath)
++	// ssh puts 40 characters in place of %C, and a socket path has to stay
++	// below about 100 bytes. The path goes through a shell, in single quotes.
++	control := filepath.Join(dir, "ssh-%C")
++	if len(control)+38 > 100 || strings.ContainsAny(control, "'\n") {
++		return nil
++	}
++	if err := os.MkdirAll(dir, 0o700); err != nil {
++		return nil
++	}
++	return []string{
++		"GIT_SSH_COMMAND=ssh -o ControlMaster=auto -o 'ControlPath=" + control + "' -o ControlPersist=120" +
++			// A connection that died is noticed and given up, instead of
++			// being handed to the next command.
++			" -o ServerAliveInterval=15 -o ServerAliveCountMax=2",
++	}
 +}
 +
 +func dial() (net.Conn, error) {
@@ -714,4 +815,51 @@ index 0000000..ded3e80
 +		return false, 0, nil
 +	}
 +	return true, int(int32(binary.BigEndian.Uint32(head[1:5]))), out
++}
+diff --git a/pkg/lazyer/lazyer_test.go b/pkg/lazyer/lazyer_test.go
+new file mode 100644
+index 0000000..1328d8a
+--- /dev/null
++++ b/pkg/lazyer/lazyer_test.go
+@@ -0,0 +1,41 @@
++package lazyer
++
++import (
++	"strings"
++	"testing"
++)
++
++func TestSSHReuseEnv(t *testing.T) {
++	t.Setenv("LAZYER_SOCKET", "/tmp/lazyer-test/daemon.sock")
++	t.Setenv("LAZYER", "1")
++	t.Setenv("GIT_SSH", "")
++	t.Setenv("GIT_SSH_COMMAND", "")
++
++	t.Setenv("LAZYER_SSH_REUSE", "")
++	if env := SSHReuseEnv("", ""); env != nil {
++		t.Fatalf("off unless asked for, got %v", env)
++	}
++
++	t.Setenv("LAZYER_SSH_REUSE", "1")
++	env := SSHReuseEnv("", "")
++	if len(env) != 1 || !strings.HasPrefix(env[0], "GIT_SSH_COMMAND=ssh -o ControlMaster=auto -o 'ControlPath=/tmp/lazyer-test/ssh-%C' ") {
++		t.Fatalf("unexpected environment: %v", env)
++	}
++
++	// Whoever chose their own ssh keeps it.
++	if env := SSHReuseEnv("ssh -i ~/.ssh/other", ""); env != nil {
++		t.Fatalf("core.sshCommand is set, got %v", env)
++	}
++	if env := SSHReuseEnv("", "plink"); env != nil {
++		t.Fatalf("ssh.variant is set, got %v", env)
++	}
++	t.Setenv("GIT_SSH_COMMAND", "ssh -v")
++	if env := SSHReuseEnv("", ""); env != nil {
++		t.Fatalf("GIT_SSH_COMMAND is set, got %v", env)
++	}
++	t.Setenv("GIT_SSH_COMMAND", "")
++	t.Setenv("GIT_SSH", "/usr/bin/ssh")
++	if env := SSHReuseEnv("", ""); env != nil {
++		t.Fatalf("GIT_SSH is set, got %v", env)
++	}
 +}
