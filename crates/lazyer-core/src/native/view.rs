@@ -181,6 +181,77 @@ impl<'a> Commits<'a> {
         Ok((ahead, behind))
     }
 
+    /// The best common ancestors of two commits (`git merge-base --all`).
+    pub fn merge_bases(&self, a: &Oid, b: &Oid) -> Result<Vec<Oid>> {
+        if a == b {
+            return Ok(vec![*a]);
+        }
+        const BOTH: u8 = 3;
+        let key = |o: &Oid| -> Result<(u32, i64)> {
+            let n = self.node(o)?;
+            Ok((n.generation, n.time))
+        };
+        let mut flags: HashMap<Oid, u8> = HashMap::from([(*a, 1), (*b, 2)]);
+        let mut queue: BinaryHeap<((u32, i64), Oid)> = BinaryHeap::from([(key(a)?, *a), (key(b)?, *b)]);
+        // Common commits with a child that is not common: the candidates.
+        let mut below_one_side: std::collections::HashSet<Oid> = std::collections::HashSet::new();
+        while queue.iter().any(|(_, q)| flags[q] != BOTH) {
+            let (_, oid) = queue.pop().unwrap();
+            let f = flags[&oid];
+            for p in &self.node(&oid)?.parents {
+                if f != BOTH {
+                    below_one_side.insert(*p);
+                }
+                let e = flags.entry(*p).or_insert(0);
+                if *e | f != *e {
+                    *e |= f;
+                    queue.push((key(p)?, *p));
+                }
+            }
+        }
+        let candidates: Vec<Oid> = flags.iter().filter(|(o, f)| **f == BOTH && (below_one_side.contains(*o) || *o == a || *o == b)).map(|(o, _)| *o).collect();
+        // Leave out the ones another candidate descends from.
+        let mut bases = Vec::new();
+        for x in &candidates {
+            let mut redundant = false;
+            for y in &candidates {
+                if x != y && self.ahead_behind(x, y)?.0 == 0 {
+                    redundant = true;
+                    break;
+                }
+            }
+            if !redundant {
+                bases.push(*x);
+            }
+        }
+        bases.sort();
+        Ok(bases)
+    }
+
+    /// The commits `tip` has and `other` lacks, or `None` when there are more
+    /// than `limit`.
+    pub fn only_in(&self, tip: &Oid, other: &Oid, limit: usize) -> Result<Option<Vec<Oid>>> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::from([*tip]);
+        let mut todo = vec![*tip];
+        while let Some(oid) = todo.pop() {
+            // An ancestor of `other`: it and everything below is shared.
+            if self.ahead_behind(&oid, other)?.0 == 0 {
+                continue;
+            }
+            out.push(oid);
+            if out.len() > limit {
+                return Ok(None);
+            }
+            for p in &self.node(&oid)?.parents {
+                if seen.insert(*p) {
+                    todo.push(*p);
+                }
+            }
+        }
+        Ok(Some(out))
+    }
+
     /// The first `limit` commits of `git log --topo-order` from `start`:
     /// a commit is shown only after all its children, and after a merge the
     /// history of its last parent comes first.

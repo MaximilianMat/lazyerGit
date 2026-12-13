@@ -32,6 +32,8 @@ pub struct Settings {
     pub excludes_file: Option<PathBuf>,
     pub ignore_case: bool,
     pub precompose_unicode: bool,
+    /// Configuration that changes what `git merge` does with a branch.
+    pub merge_needs_git: Option<String>,
     /// Configuration that changes what a rebase does to the commits it
     /// replays or to other refs (`rebase.updateRefs`, `commit.cleanup`, ...).
     pub rewrite_needs_git: Option<String>,
@@ -479,6 +481,35 @@ impl Repo<'_> {
         let (target, plan) = self.plan_branch_switch(branch, &index, index_mtime, &old)?;
         t.step(&format!("plan ({}w {}d)", plan.writes.len(), plan.deletes.len()));
         self.finish_switch(index, lock, &plan, &old, &head_name(&head), &target, branch)
+    }
+
+    /// `git checkout <commit id>`: detach HEAD at a commit.
+    pub fn switch_detached(&self, target: &Oid) -> Result<()> {
+        let head = refs::read_head(&self.l)?;
+        let Some(old) = head.oid() else { return unsupported("unborn branch") };
+        if let Some(why) = &self.settings.content_needs_git {
+            return unsupported(why.clone());
+        }
+        self.no_hooks(&["post-checkout", "reference-transaction"])?;
+        self.nothing_in_progress()?;
+        let lock = IndexLock::acquire(&self.l)?;
+        let (mut index, index_mtime) = self.load_index()?;
+        if attributes_need_git(self.odb, &index)? {
+            return unsupported(".gitattributes rules that change file content");
+        }
+        let plan = plan_switch(&self.l, self.odb, &index, index_mtime, &self.tree_of(&old)?, &self.tree_of(target)?)?;
+        if !plan.is_empty() {
+            apply_switch(&self.l, self.odb, &mut index, &plan)?;
+            if index.entries.iter().all(|e| e.xflags == 0) {
+                write_index_tree(self.odb, &mut index)?;
+            }
+            self.store_index(&index, lock)?;
+        } else {
+            drop(lock);
+        }
+        refs::set_head_detached(&self.l, target)?;
+        let who = self.reflog_ident(now());
+        refs::log_head(&self.l, Some(&old), target, &who, &format!("checkout: moving from {} to {}", head_name(&head), hex(target)))
     }
 
     pub fn swap_branch(&self, branch: &str, detach_other: bool) -> Result<()> {

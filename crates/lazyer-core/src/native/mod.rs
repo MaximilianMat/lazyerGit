@@ -134,7 +134,13 @@ impl Native {
         .into_iter()
         .find(|key| cfg.string(*key).is_some())
         .map(str::to_string);
+        let merge_needs_git =
+            ["merge.ff", "merge.log", "merge.autoStash", "merge.verifySignatures", "merge.suppressDest", "merge.branchdesc", "pull.twohead", "merge.stat"]
+                .into_iter()
+                .find(|key| cfg.string(*key).is_some())
+                .map(str::to_string);
         Settings {
+            merge_needs_git,
             rewrite_needs_git,
             content_needs_git,
             gpg_sign: cfg.boolean("commit.gpgSign").unwrap_or(false),
@@ -225,6 +231,36 @@ impl Native {
     /// [`Repo::move_patch_text_to_index`].
     pub fn move_patch_text_to_index(&self, wt: &Path, commit: &str, patch: &[u8], committer: &Ident) -> Result<()> {
         self.with_repo(wt, |r| r.move_patch_text_to_index(commit, patch, committer))
+    }
+
+    /// Copy commits onto HEAD; see [`Repo::cherry_pick`].
+    pub fn cherry_pick(&self, wt: &Path, commits: &[String], committer: &Ident) -> Result<()> {
+        self.with_repo(wt, |r| r.cherry_pick(commits, committer))
+    }
+
+    /// Undo commits with new ones; see [`Repo::revert`].
+    pub fn revert(&self, wt: &Path, commits: &[String], who: &Ident) -> Result<()> {
+        self.with_repo(wt, |r| r.revert(commits, who))
+    }
+
+    /// Merge a local branch into the current one; see [`Repo::merge_branch`].
+    pub fn merge_branch(&self, wt: &Path, branch: &str, who: &Ident) -> Result<&'static str> {
+        self.with_shared(wt, |r, shared| {
+            let repo = shared.repo.to_thread_local();
+            if let refs::Head::Branch(name, _) = refs::read_head(&r.l)? {
+                let short = name.strip_prefix("refs/heads/").unwrap_or(&name);
+                if repo.config_snapshot().string(format!("branch.{short}.mergeOptions").as_str()).is_some() {
+                    return unsupported("branch.<name>.mergeOptions");
+                }
+            }
+            r.merge_branch(branch, who)
+        })
+    }
+
+    /// Re-apply the commits of the current branch on top of the commit
+    /// `target` (a full id); see [`Repo::rebase_onto`].
+    pub fn rebase_onto(&self, wt: &Path, target: &str, committer: &Ident) -> Result<()> {
+        self.with_repo(wt, |r| r.rebase_onto(&tree::unhex(target)?, committer))
     }
 
     /// A new message for HEAD; see [`Repo::reword_head`].
