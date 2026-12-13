@@ -21,6 +21,20 @@ fn commands() -> Vec<Vec<&'static str>> {
         vec!["for-each-ref", "--sort=-committerdate", BRANCH_FORMAT, "refs/heads"],
         vec!["for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(objectname)%00%(committerdate:unix)", "refs/remotes"],
         vec!["for-each-ref", "--format=%(objectname) %(refname)"],
+        vec!["for-each-ref", "--format=%(refname)%00%(objectname)%00%(*objectname)"],
+        vec!["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"],
+        // lazygit 0.68 puts the limit last and has none of its own.
+        vec![
+            "log",
+            "HEAD",
+            "--topo-order",
+            "--oneline",
+            "--pretty=format:+%H%x00%at%x00%aN%x00%ae%x00%P%x00%m%x00%D%x00%s",
+            "--abbrev=40",
+            "--no-show-signature",
+            "-300",
+            "--",
+        ],
         vec![
             "log",
             "HEAD",
@@ -157,6 +171,7 @@ fn emulated_commands_print_what_git_prints() {
         vec!["tag", "t-light", "HEAD"],
         vec!["tag", "-a", "-m", "annotated", "t-annotated", "HEAD"],
         vec!["tag", "-a", "-m", "older", "a-annotated", "HEAD~1"],
+        vec!["tag", "-a", "-m", "tag of a tag", "t-nested", "t-annotated"],
         vec!["update-ref", "refs/remotes/origin/zzz", "HEAD"],
         vec!["update-ref", "refs/remotes/upstream/main", "HEAD"],
         vec!["checkout", "-q", "--detach", "HEAD"],

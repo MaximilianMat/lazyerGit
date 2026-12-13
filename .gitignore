@@ -1,3 +1,5 @@
 /target
 /fork/lazygit
+/fork/lazygit-*
 .DS_Store
+__pycache__/

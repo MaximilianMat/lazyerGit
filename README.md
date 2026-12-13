@@ -23,7 +23,7 @@ To try a build without installing:
     fork/build.sh
     LAZYER_BIN=$PWD/target/release/lazyer target/lazygit-lazyer -p <worktree>
 
-`lazygit-lazyer` is lazygit v0.66.2 with a small patch: before it starts a git
+`lazygit-lazyer` is lazygit v0.68.0 with a small patch: before it starts a git
 process it asks the `lazyer` daemon whether it can answer that exact command
 line. The daemon starts on first use, keeps running (it ends itself after
 eight idle hours) and serves every repository through

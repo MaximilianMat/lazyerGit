@@ -10,15 +10,25 @@
 # Needs Go (the toolchain lazygit asks for is downloaded automatically) and
 # Rust (cargo).
 set -euo pipefail
-TAG=v0.66.2
+TAG=v0.68.0
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/fork"
+# A checkout of another lazygit version (the pinned tag moved): keep it, with
+# whatever was changed in it, under its own name and start afresh.
+if [ -d lazygit/.git ]; then
+  have="$(git -C lazygit describe --tags --exact-match HEAD 2>/dev/null || echo unknown)"
+  if [ "$have" != "$TAG" ]; then
+    rm -rf "lazygit-$have"
+    mv lazygit "lazygit-$have"
+    echo "fork/lazygit was $have: moved to fork/lazygit-$have, fetching $TAG" >&2
+  fi
+fi
 if [ ! -d lazygit/.git ]; then
   git clone -q --depth 1 --branch "$TAG" https://github.com/jesseduffield/lazygit.git lazygit
 fi
 cd lazygit
 if [ -z "$(git status --porcelain)" ]; then
-  for p in ../patches/*.patch; do git apply --whitespace=nowarn "$p"; done
+  git apply --whitespace=nowarn "../patches/lazygit-$TAG-lazyer.patch"
 else
   echo "fork/lazygit has local changes: building it as it is, patches not re-applied" >&2
 fi

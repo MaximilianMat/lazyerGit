@@ -251,6 +251,12 @@ impl Native {
                 Some(oid) => ok(format!("{}\n", hex(&oid))),
                 None => unsupported("unborn branch"),
             },
+            // The commit HEAD is at and the branch it is on (`HEAD` when detached).
+            ["HEAD", "--symbolic-full-name", "HEAD"] => match refs::read_head(&r.l)? {
+                Head::Branch(name, Some(oid)) => ok(format!("{}\n{name}\n", hex(&oid))),
+                Head::Detached(oid) => ok(format!("{}\nHEAD\n", hex(&oid))),
+                Head::Branch(_, None) => unsupported("unborn branch"),
+            },
             ["--path-format=absolute", "--absolute-git-dir"] => ok(format!("{}\n", real(&r.l.git_dir)?)),
             ["--path-format=absolute", "--show-toplevel", "--absolute-git-dir", "--git-common-dir", "--show-superproject-working-tree"] => {
                 if r.l.common_dir.components().any(|c| c.as_os_str() == "modules") {
@@ -422,6 +428,12 @@ impl Native {
                 match atom {
                     RefAtom::Lit(b) => out.extend_from_slice(b),
                     RefAtom::ObjectName => out.extend_from_slice(hex(&row.oid).as_bytes()),
+                    RefAtom::PeeledObjectName => {
+                        let target = shared.memo.peeled(&row.oid, || peel(r, &row.oid))?;
+                        if target != row.oid {
+                            out.extend_from_slice(hex(&target).as_bytes());
+                        }
+                    }
                     RefAtom::RefName => out.extend_from_slice(row.name.as_bytes()),
                     RefAtom::RefShort => out.extend_from_slice(short_ref(&row.name).as_bytes()),
                     RefAtom::Head => out.push(if matches!(&head, Head::Branch(h, _) if *h == row.name) { b'*' } else { b' ' }),
@@ -744,6 +756,20 @@ fn resolve_name(r: &Repo, name: &str) -> Result<Option<Oid>> {
     Ok(None)
 }
 
+/// The object a tag object finally points to; any other object is itself.
+fn peel(r: &Repo, oid: &Oid) -> Result<Oid> {
+    let mut at = *oid;
+    for _ in 0..8 {
+        let (kind, data) = r.odb.read(&at)?;
+        if kind != Kind::Tag {
+            return Ok(at);
+        }
+        let line = data.split(|b| *b == b'\n').next().unwrap_or_default();
+        at = unhex(std::str::from_utf8(line.strip_prefix(b"object ").unwrap_or_default())?)?;
+    }
+    unsupported("tag chain")
+}
+
 /// A revision that has to be a commit (an annotated tag is followed).
 fn resolve_commit(r: &Repo, name: &str) -> Result<Option<Oid>> {
     let Some(mut oid) = resolve_name(r, name)? else { return Ok(None) };
@@ -788,6 +814,8 @@ fn short_ref(name: &str) -> &str {
 enum RefAtom {
     Lit(Vec<u8>),
     ObjectName,
+    /// `%(*objectname)`: what an annotated tag points to, empty otherwise.
+    PeeledObjectName,
     RefName,
     RefShort,
     Head,
@@ -820,6 +848,7 @@ fn parse_ref_format(f: &str) -> Result<Vec<RefAtom>> {
             }
             out.push(match &f[i + 2..end] {
                 "objectname" => RefAtom::ObjectName,
+                "*objectname" => RefAtom::PeeledObjectName,
                 "refname" => RefAtom::RefName,
                 "refname:short" => RefAtom::RefShort,
                 "HEAD" => RefAtom::Head,
