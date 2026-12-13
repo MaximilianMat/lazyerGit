@@ -99,6 +99,40 @@ step as before.
 
 Fetch and push are the network's (see the README).
 
+## Looked at and not built
+
+Each of these was measured and left out, because it buys nothing a person
+would notice, or cannot be done without risking a wrong answer.
+
+- **The 180 ms steps in the times above.** They are lazygit's status line
+  ("Committing ..."): it is drawn on a timer, 180 ms by default, and cleared
+  on the first tick after the action is done. The result is on screen before
+  that. Nothing to speed up; `lazygit_e2e.py` now measures with that timer at
+  10 ms, and the tables above, taken before, overstate by up to one tick.
+- **File status without looking at the files.** Status is at 44 ms here, of
+  which 37 ms are one `lstat` per tracked file and directory, on two cores.
+  Going lower means not looking, which needs a file watcher. A watcher does
+  not see every change (writes through a memory mapping after the file was
+  closed), so status could then be wrong. Looking the files up in their opened
+  directory instead of by full path is the same check and took it from 49 to
+  44 ms; that is in.
+- **The rest of the commit log from the daemon.** lazygit 0.68 lets one
+  `git log` run on for the commits beyond the first 300. At startup the screen
+  is complete after about 250 ms and that process runs for another 200 ms
+  without anything changing on screen. It costs background CPU, not waiting.
+- **Keeping the commit-graph fresh.** Without any commit-graph the first log
+  after the daemon starts takes 137 ms instead of 32 ms; every later one is
+  remembered and takes 10 ms either way. That is at most 100 ms once per
+  daemon start, against a background process that writes into the
+  repository unasked.
+- **Answering the main view's diff, show and log.** 10 to 30 ms each, drawn
+  after the cursor has already moved. Producing them here means reproducing
+  git's diff output byte for byte, with colours, function headers from
+  `.gitattributes` and any configured pager. Keeping git's own output for a
+  later visit would need proof that nothing it depends on changed: the
+  commit, but also every ref (decorations), `.mailmap`, every
+  `.gitattributes` in the worktree and the configuration.
+
 ## Not measured
 
 Submodules, bisect, creating and removing worktrees, remotes, filtering the

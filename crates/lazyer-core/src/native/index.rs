@@ -54,6 +54,23 @@ impl Stat {
 }
 
 impl Stat {
+    /// The same as [`Stat::from_metadata`], from what `fstatat` returns.
+    pub fn from_libc(st: &libc::stat) -> Stat {
+        Stat {
+            ctime: st.st_ctime as u32,
+            ctime_ns: st.st_ctime_nsec as u32,
+            mtime: st.st_mtime as u32,
+            mtime_ns: st.st_mtime_nsec as u32,
+            dev: st.st_dev as u32,
+            ino: st.st_ino as u32,
+            uid: st.st_uid,
+            gid: st.st_gid,
+            size: st.st_size as u32,
+        }
+    }
+}
+
+impl Stat {
     /// Whether a file with metadata `fs` is unchanged since this stat was
     /// recorded, by git's rules: the device is not compared, and nanoseconds
     /// only when the index has them (not every git build writes them).
