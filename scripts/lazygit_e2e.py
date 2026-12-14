@@ -40,6 +40,12 @@ disableStartupPopups: true
 gui:
   showRandomTip: false
   showFileTree: false
+  # The status line ("Committing ...") is drawn on a timer, 180 ms by
+  # default, and cleared on the first tick after the action is done. With the
+  # default every measurement lands on a multiple of 180 ms, up to one tick
+  # after the result is on screen.
+  spinner:
+    rate: 10
 """
 
 
