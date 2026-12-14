@@ -12,7 +12,9 @@
 //!   lazyer-pull-finish <HEAD> <pull args>  after it
 //!
 //! where `<pull args>` is what follows `git pull` on the command line being
-//! replaced. The check answers (with the commit HEAD is at) only when the
+//! replaced. A caller may also fetch only the branch the pull merges (the
+//! check names it): the pull then ends the same for the checked-out branch,
+//! but the other remote-tracking branches wait for the next fetch. The check answers (with the commit HEAD is at) only when the
 //! configuration makes a fast-forward pull exactly "fetch, then move the
 //! branch" and when the branch has nothing its upstream lacks, so that a
 //! fast-forward is what to expect. Declined, the caller runs `git pull` and
@@ -66,6 +68,9 @@ struct Start {
     upstream: String,
     /// The pull is configured to rebase; git then insists on a clean worktree.
     rebase: bool,
+    /// Remote and branch (`refs/heads/<name>`) the pull merges from, when the
+    /// command line leaves them to the configuration and they are plain.
+    source: Option<(String, String)>,
 }
 
 fn falsy(v: &str) -> bool {
@@ -125,7 +130,25 @@ impl Native {
                 _ => return unsupported("no remote upstream"),
             },
         };
-        Ok(Start { head, old, upstream, rebase })
+        // What a caller may fetch instead of everything: the one branch the
+        // pull merges. Only when it lands in the upstream found above, that
+        // is, with the remote's default refspec.
+        let source = match &args.explicit {
+            Some(_) => None,
+            None => {
+                let remote = cfg.string(format!("branch.{short}.remote").as_str()).map(|v| v.to_string());
+                let merge = cfg.string(format!("branch.{short}.merge").as_str()).map(|v| v.to_string());
+                match (remote, merge) {
+                    (Some(remote), Some(merge)) => {
+                        let plain = !remote.is_empty() && !remote.starts_with('-') && !remote.contains(['/', ':', '.', ' ']);
+                        let branch = merge.strip_prefix("refs/heads/").unwrap_or("");
+                        (plain && !branch.is_empty() && upstream == format!("refs/remotes/{remote}/{branch}")).then_some((remote, merge))
+                    }
+                    _ => None,
+                }
+            }
+        };
+        Ok(Start { head, old, upstream, rebase, source })
     }
 
     /// `lazyer-pull-check`: prints the commit HEAD is at when the pull can be
@@ -145,7 +168,12 @@ impl Native {
         if start.rebase && self.status_in(r, shared)?.0.entries.iter().any(|e| e.index != '?') {
             return unsupported("pull with rebase needs a clean worktree");
         }
-        Ok(format!("{}\n", hex(&start.old)))
+        // The commit HEAD is at; then, if known, the remote and the branch
+        // the pull merges, for a caller that wants to fetch only that.
+        Ok(match &start.source {
+            Some((remote, merge)) => format!("{}\n{remote}\n{merge}\n", hex(&start.old)),
+            None => format!("{}\n", hex(&start.old)),
+        })
     }
 
     /// `lazyer-pull-finish`: after the fetch, fast-forward to what it marked

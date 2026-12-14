@@ -213,7 +213,7 @@ index b6cc787..26cc7f2 100644
  }
  
 diff --git a/pkg/commands/git_commands/sync.go b/pkg/commands/git_commands/sync.go
-index 59f052d..1611332 100644
+index 59f052d..85cdaae 100644
 --- a/pkg/commands/git_commands/sync.go
 +++ b/pkg/commands/git_commands/sync.go
 @@ -2,10 +2,12 @@ package git_commands
@@ -262,7 +262,7 @@ index 59f052d..1611332 100644
  		GitDirIf(opts.WorktreeGitDir != "", opts.WorktreeGitDir).
  		WorktreePathIf(opts.WorktreePath != "", opts.WorktreePath).
  		ToArgv()
-@@ -126,6 +145,36 @@ func (self *SyncCommands) Pull(task gocui.Task, opts PullOptions) error {
+@@ -126,6 +145,44 @@ func (self *SyncCommands) Pull(task gocui.Task, opts PullOptions) error {
  	}).Run()
  }
  
@@ -280,7 +280,15 @@ index 59f052d..1611332 100644
 +	if !handled || code != 0 {
 +		return false, nil
 +	}
-+	head := strings.TrimSpace(string(out))
++	// The first line is the commit HEAD is at. The daemon may add the remote
++	// and the branch the pull merges: with LAZYER_PULL_NARROW=1 only that
++	// branch is fetched. The other remote-tracking branches are then left
++	// for the next fetch, which a plain "git pull" would have updated too.
++	reply := strings.Split(strings.TrimSpace(string(out)), "\n")
++	head := reply[0]
++	if lazyer.NarrowPull() && len(remoteArgs) == 0 && len(reply) == 3 {
++		remoteArgs = reply[1:3]
++	}
 +
 +	fetchArgs := NewGitCmd("fetch").Arg("--update-head-ok").Arg(remoteArgs...).ToArgv()
 +	if err := self.cmd.New(fetchArgs).PromptOnCredentialRequest(task).Run(); err != nil {
@@ -531,10 +539,10 @@ index efe75c3..ee6e9ba 100644
  	defer p.mutex.Unlock()
 diff --git a/pkg/lazyer/lazyer.go b/pkg/lazyer/lazyer.go
 new file mode 100644
-index 0000000..a3c83ea
+index 0000000..ded3e80
 --- /dev/null
 +++ b/pkg/lazyer/lazyer.go
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,172 @@
 +// Package lazyer lets lazygit ask the lazyer daemon for the result of a git
 +// command instead of starting git. The daemon answers only command lines it
 +// reproduces exactly; everything else is declined and runs as before.
@@ -606,6 +614,13 @@ index 0000000..a3c83ea
 +func Enabled() bool {
 +	setup.Do(initialise)
 +	return enabled && failures.Load() < maxFailures
++}
++
++// NarrowPull reports whether a pull should fetch only the branch it merges
++// (LAZYER_PULL_NARROW=1). Off unless asked for: it leaves the other
++// remote-tracking branches as they are.
++func NarrowPull() bool {
++	return os.Getenv("LAZYER_PULL_NARROW") == "1"
 +}
 +
 +func dial() (net.Conn, error) {
