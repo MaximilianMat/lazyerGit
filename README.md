@@ -97,6 +97,14 @@ remote on the same disk (lazygit, key press until idle, Linux):
   remote-tracking branches are not updated by the pull, only by the next
   fetch. The checked-out branch ends up the same either way.
 
+- Optional, off by default: `LAZYER_SSH_REUSE=1` lets ssh keep its connection
+  open (for two minutes after its last use, under `~/.cache/lazyer/`) and use
+  it again for the next fetch, pull or push. Against GitHub a fetch that
+  brings nothing took 0.6 s instead of 1.65 s from the second one on. It only
+  applies when ssh is git's default: with `GIT_SSH`, `GIT_SSH_COMMAND`,
+  `core.sshCommand` or `ssh.variant` set, nothing changes. Remotes over https
+  are not affected.
+
 `tests/pull.rs` runs `git pull` on one fixture and the split on its twin and
 compares the end states, ORIG_HEAD and the reflog.
 
