@@ -271,6 +271,48 @@ fn unstaged_state(root: &Path, e: &Entry, index_mtime: (u32, u32)) -> Result<Opt
     Ok((worktree_blob_id(&path, &meta)? != e.oid).then_some('M'))
 }
 
+/// [`unstaged_state`] for tracked files that are in the same directory.
+///
+/// Most tracked files are unchanged, and establishing that takes one `lstat`
+/// each. Given the full path, the kernel walks every directory on the way for
+/// every file; here the directory is opened once and its files are looked up
+/// in it by name. A file that is not plainly unchanged, and anything that
+/// goes wrong on this shorter way, is handed to `unstaged_state`, which
+/// decides as before.
+fn unstaged_in_dir<'a>(root: &Path, entries: &'a [Entry], index_mtime: (u32, u32)) -> Result<Vec<(&'a [u8], char)>> {
+    use std::os::fd::AsRawFd;
+    let slow = |e: &'a Entry| -> Result<Option<(&'a [u8], char)>> { Ok(unstaged_state(root, e, index_mtime)?.map(|c| (&*e.path, c))) };
+    let parent_len = parent_len(&entries[0].path);
+    // Opening the directory only pays off for more than a few files.
+    let dir = if entries.len() >= 3 { std::fs::File::open(root.join(OsStr::from_bytes(&entries[0].path[..parent_len]))).ok() } else { None };
+    let Some(dir) = dir else { return entries.iter().filter_map(|e| slow(e).transpose()).collect() };
+    let mut out = Vec::new();
+    for e in entries {
+        let name = &e.path[if parent_len == 0 { 0 } else { parent_len + 1 }..];
+        let unchanged = std::ffi::CString::new(name).ok().is_some_and(|name| {
+            // SAFETY: `st` is written by fstatat before it is read; the
+            // directory descriptor and the name outlive the call.
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            if unsafe { libc::fstatat(dir.as_raw_fd(), name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+                return false;
+            }
+            let kind = st.st_mode & libc::S_IFMT;
+            let same_kind =
+                if e.mode == MODE_LINK { kind == libc::S_IFLNK } else { kind == libc::S_IFREG && (st.st_mode & 0o100 != 0) == (e.mode == MODE_EXEC) };
+            same_kind && e.stat.matches(&Stat::from_libc(&st)) && !e.stat.racy(index_mtime)
+        });
+        if !unchanged {
+            out.extend(slow(e)?);
+        }
+    }
+    Ok(out)
+}
+
+/// Length of the directory part of a path (0 at the top level).
+fn parent_len(path: &[u8]) -> usize {
+    path.iter().rposition(|b| *b == b'/').unwrap_or(0)
+}
+
 /// Ignore rules in effect for one directory: the repository-wide ones plus
 /// every `.gitignore` from the root down to it.
 type Rules = Arc<gix::ignore::Search>;
@@ -445,15 +487,10 @@ pub fn entries(input: &StatusInput) -> Result<Vec<StatusEntry>> {
         || {
             rayon::join(
                 || {
-                    index
-                        .entries
-                        .par_iter()
-                        .filter_map(|e| match unstaged_state(input.root, e, input.index_mtime) {
-                            Ok(None) => None,
-                            Ok(Some(c)) => Some(Ok((&*e.path, c))),
-                            Err(err) => Some(Err(err)),
-                        })
-                        .collect::<Result<Vec<_>>>()
+                    // Runs of entries that share their directory.
+                    let runs: Vec<&[Entry]> = index.entries.chunk_by(|a, b| a.path[..parent_len(&a.path)] == b.path[..parent_len(&b.path)]).collect();
+                    let per_run = runs.par_iter().map(|run| unstaged_in_dir(input.root, run, input.index_mtime)).collect::<Result<Vec<_>>>();
+                    per_run.map(|v| v.into_iter().flatten().collect::<Vec<_>>())
                 },
                 || walk.dir(b"", &rules),
             )
